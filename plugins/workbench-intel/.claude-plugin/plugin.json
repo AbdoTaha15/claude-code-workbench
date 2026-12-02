@@ -1,7 +1,7 @@
 {
   "name": "workbench-intel",
   "version": "0.1.0",
-  "description": "Workbench intel: optional intelligence helpers.",
+  "description": "Workbench intel: adds CodeGraph and Graphify MCP servers. Needs codegraph and graphify-mcp on PATH.",
   "license": "MIT",
   "engines": { "claude-code": ">=2.1.334" }
 }
