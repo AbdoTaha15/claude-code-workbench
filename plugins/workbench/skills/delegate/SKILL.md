@@ -37,7 +37,7 @@ Rules:
 - Choose the cheapest model that can reliably do the task. Move up one tier when the work needs judgement across many files or the cost of a wrong answer is high. Move down when the task is mechanical.
 - An explicit `model` on the call always wins. A `CLAUDE_CODE_SUBAGENT_MODEL` environment variable overrides routing. If a subagent runs on an unexpected model, check for that variable and tell the user instead of working around it.
 - Plugin and custom agents keep the model in their own definition. Do not override it without a reason.
-- Never hand a subagent the lead's model by omission. Omitting `model` means the most expensive model.
+- Do not leave `model` out. Omitting it runs the subagent on the lead's model unless its definition, an env override, or the routing hook sets one.
 
 ## Step 3: write the brief
 

@@ -35,3 +35,27 @@ test('skill references the docs script and routing options', () => {
     assert.ok(s.includes(needle), `missing ${needle}`);
   }
 });
+
+test('guidance uses the configured models and stays within 1500 characters', () => {
+  const env = {
+    ...process.env,
+    CLAUDE_PLUGIN_OPTION_MODEL_EXPLORE: 'sonnet',
+    CLAUDE_PLUGIN_OPTION_MODEL_GENERAL: 'opus',
+    CLAUDE_PLUGIN_OPTION_MODEL_PLAN: 'fable',
+  };
+  const out = spawnSync(process.execPath, [GUIDANCE], { encoding: 'utf8', env }).stdout;
+  assert.ok(out.includes('sonnet for search, read, summarise'));
+  assert.ok(out.includes('opus for implementation, tests, docs'));
+  assert.ok(out.includes('fable for hard debugging'));
+  assert.ok(!out.includes('haiku'));
+  assert.ok(out.length <= 1500, `length ${out.length}`);
+});
+
+test('guidance falls back to haiku/sonnet/opus when options are unset', () => {
+  const env = { ...process.env };
+  for (const k of ['EXPLORE', 'GENERAL', 'PLAN']) delete env[`CLAUDE_PLUGIN_OPTION_MODEL_${k}`];
+  const out = spawnSync(process.execPath, [GUIDANCE], { encoding: 'utf8', env }).stdout;
+  assert.ok(out.includes('haiku for search'));
+  assert.ok(out.includes('sonnet for implementation'));
+  assert.ok(out.includes('opus for hard debugging'));
+});
