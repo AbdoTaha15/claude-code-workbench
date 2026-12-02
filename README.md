@@ -31,7 +31,7 @@ The same thing from a shell: `claude plugin marketplace add <owner>/claude-code-
 
 **JetBrains:** open the IDE's terminal and use the terminal lines above.
 
-The bundle depends on `superpowers@claude-plugins-official`. Claude Code adds the `claude-plugins-official` marketplace on the first interactive terminal run. If the bundle reports that dependency as missing (for example in a fresh, non-interactive environment), add it once with `/plugin marketplace add anthropics/claude-plugins-official` and install the bundle again.
+The bundle depends on `superpowers@claude-plugins-official`. Claude Code adds the `claude-plugins-official` marketplace the first time you start an interactive terminal session, unless a managed policy or the environment variable `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL` blocks it. If it is not registered (for example on a machine or script that never ran an interactive session), the bundle installs its other parts but shows as `failed to load` with `Dependency "superpowers@claude-plugins-official" is not installed`. Add the marketplace once, with `/plugin marketplace add anthropics/claude-plugins-official` or from a shell with `claude plugin marketplace add anthropics/claude-plugins-official`, then install the bundle again.
 
 ## First run
 
@@ -46,9 +46,9 @@ Then try:
 
 ## Removing it
 
-**Run `/workbench:undo` before uninstalling.** It shows what setup recorded, asks, and then restores `settings.json` and any files setup created, and removes `~/.claude/workbench/`. Uninstalling without it leaves only inert, visible leftovers: deny rules, a `statusLine` entry that points at a shim which prints nothing once the plugin is gone, and plugin config values. The next `/workbench:doctor` (or editing `~/.claude/settings.json` by hand) clears them.
+**Run `/workbench:undo` before uninstalling.** It shows what setup recorded, asks, and then restores `settings.json` and any files setup created, and removes `~/.claude/workbench/`. Uninstalling without it leaves only inert, visible leftovers: the deny rules in `~/.claude/settings.json`, a `statusLine` entry that points at the shim in `~/.claude/workbench/` (which prints nothing once the status-line plugin is gone), the `~/.claude/workbench/` folder itself, and any files setup scaffolded in a repository. Once the core plugin is uninstalled, neither `/workbench:undo` nor `/workbench:doctor` exists any more, and `doctor` only reports in any case. Either reinstall `workbench` and run `/workbench:undo`, or remove the leftovers by hand: delete the `statusLine` key and the deny rules you do not want from `~/.claude/settings.json`, and delete `~/.claude/workbench/`.
 
-**Dropping one part.** Claude Code does not let you disable or remove a plugin while another enabled plugin depends on it, and the bundle depends on all its parts. To keep, say, `workbench` and `workbench-memory` but not `workbench-hq`: remove the bundle first (`claude plugin uninstall workbench-suite@workbench`), then `claude plugin uninstall workbench-hq@workbench`. The parts the bundle installed for you stay until you run `claude plugin prune`, which removes auto-installed dependencies nothing needs any more; to keep a part through a prune, install it directly (`claude plugin install workbench-memory@workbench`). Each plugin is self-contained: none reads another's data.
+**Dropping one part.** Claude Code does not let you disable a plugin while another enabled plugin depends on it, and the bundle depends on all its parts. To keep, say, `workbench` and `workbench-memory` but not `workbench-hq`: remove the bundle first (`claude plugin uninstall workbench-suite@workbench`), then `claude plugin uninstall workbench-hq@workbench`. The parts the bundle installed for you stay until you run `claude plugin prune`, which removes auto-installed dependencies nothing needs any more; to keep a part through a prune, install it directly (`claude plugin install workbench-memory@workbench`). To remove everything instead, run `claude plugin uninstall workbench-suite@workbench` and then `claude plugin prune`; be aware that prune also removes `superpowers` and `andrej-karpathy-skills` (they were installed as dependencies), even if you want them. Each plugin is self-contained: none reads another's data.
 
 ## Compatibility
 
@@ -66,7 +66,7 @@ More detail, including what each plugin needs, is in [docs/compatibility.md](doc
 ## Requirements
 
 - Claude Code 2.1.334 or later (every plugin declares `engines: claude-code >=2.1.334`).
-- Node.js 20 or later on your PATH for the script-based features: the always-on guidance hook, `workbench-docs`, `setup`, `undo`, `doctor`, handoff injection, and the HQ status-line fallback. Without Node those scripts print nothing and exit 0; they never break a session. The mods (pane, band, routing) run inside Claude Code and need no Node.
+- Node.js 20 or later on your PATH for the script-based features: the always-on guidance hook, `workbench-docs`, `setup`, `undo`, `doctor`, handoff injection, and the HQ status-line fallback. A script that runs but cannot do its job prints nothing on stdout and exits 0. If Node is missing, only the status-line shim (a plain `sh` script) stays silent; the hooks that call `node` fail to launch, which Claude Code reports as a non-blocking hook error and the session carries on. The mods (pane, band, routing) run inside Claude Code and need no Node.
 - `git` for the memory scaffold and branch names in handoff notes.
 - `codegraph` and `graphify-mcp` on PATH for `workbench-intel` (setup offers the install commands).
 
@@ -86,7 +86,7 @@ The pane has an Agents view (session cost and limit tiles, a main-session row, o
 
 ## Privacy and trust
 
-- No telemetry, no server, no network calls except `workbench-docs`, which fetches `https://code.claude.com/docs/en/<page>.md` and caches it for 24 hours.
+- No telemetry and no server. The only network request the plugins make is `workbench-docs`, which fetches `https://code.claude.com/docs/en/<page>.md` and caches it for 24 hours. The one model call is the optional Haiku summary that `workbench-memory` writes when a conversation is compacted; the rest of the plugins make none.
 - The HQ and memory plugins are mods: code that runs with your permissions inside Claude Code. `claude plugin validate plugins/<name>` lists what each one does before you install it. Install mods only from sources you trust.
 - Handoff notes are scrubbed for common secret patterns and stored in the plugin's own data folder, never in your project.
 
@@ -95,7 +95,7 @@ The pane has an Agents view (session cost and limit tiles, a main-session row, o
 ```
 npm ci
 npm test              # Node tests
-npm run typecheck     # needs the Claude Code mod types: CLAUDE_CODE_DTS=/path/to/claude-code.d.ts
+npm run typecheck     # runs only with the Claude Code mod types (CLAUDE_CODE_DTS=/path/to/claude-code.d.ts); otherwise prints "skipped"
 npm run validate      # claude plugin validate on the marketplace and every plugin
 node scripts/privacy-scan.mjs
 claude plugin test plugins/<workbench|workbench-hq|workbench-memory>   # mod tests

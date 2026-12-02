@@ -1,6 +1,6 @@
 # workbench (core)
 
-The core plugin of the [workbench marketplace](../../README.md). It keeps Claude Code's always-on context small and gives you five things: a short guidance paragraph, the `delegate` skill, model routing for built-in subagents, and three housekeeping skills, `setup`, `undo` and `doctor`.
+The core plugin of the [workbench marketplace](../../README.md). It keeps Claude Code's always-on context small and gives you six things: a short guidance paragraph, the `delegate` skill, model routing for built-in subagents, and three housekeeping skills, `setup`, `undo` and `doctor`.
 
 Install: `/plugin install workbench@workbench` (the bundle `workbench-suite` includes it). It works on its own and needs Claude Code 2.1.334 or later and Node.js 20 or later for its scripts.
 
@@ -47,7 +47,7 @@ Every step shows what it will write and asks yes or no. The first yes creates `~
 2. `statusline`: copies the status-line shim to `~/.claude/workbench/statusline.sh` and sets `statusLine` in `~/.claude/settings.json`. If a `statusLine` already exists it is shown and replaced only if you say so. Needs `workbench-hq`.
 3. `deny-rules`: appends permission deny rules to `~/.claude/settings.json`: `Read(**/.env)`, `Read(**/*.pem)`, `Edit(**/.env)`, `git reset --hard`, `git clean -f`, `git checkout -- .` and `git push --force` (as Bash prefix rules; they match command prefixes, so a flag placed elsewhere is not caught). Existing rules are kept.
 4. Routing overrides: shows the current models and points at the plugin's configure screen. Setup does not edit these itself.
-5. `intel`: prints the install commands for CodeGraph and Graphify and for `workbench-intel`; it runs a command only after you agree and never runs `codegraph init` or builds a graph.
+5. `intel`: prints the install commands for CodeGraph and Graphify and for `workbench-intel`; it runs a command only after you agree and never runs `codegraph init` or builds a graph. Binary installs are listed only for binaries not already on PATH. If CodeGraph's own installer already registered a server, setup notes it and skips only the CodeGraph binary install; `workbench-intel` still adds its own `codegraph` server, so remove one of the two (see the workbench-intel README).
 6. `memory-scaffold` (only when you ask, inside a git repo, with `--areas a,b`): creates `.claude/memory/<area>/MEMORY.md` and a path-scoped `.claude/rules/memory-<area>.md` reminder per area. Existing files are never overwritten.
 
 Every write goes into `~/.claude/workbench/ledger.json` (file, key, previous value, and a checksum for files it created). That folder sits outside any plugin's data folder, so it survives an uninstall.

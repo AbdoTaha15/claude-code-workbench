@@ -33,4 +33,4 @@ First release of the `workbench-suite` bundle and the plugins `workbench`, `work
 
 ### Repository
 
-- CI runs the Node tests, the typecheck and the privacy scan, and, where Claude Code can be installed, `claude plugin validate` and the mod tests.
+- CI runs the Node tests and the privacy scan; it runs the typecheck only when the Claude Code mod types are available (otherwise it prints "skipped"), and, where Claude Code can be installed, `claude plugin validate` and the mod tests. If Claude Code cannot be installed, CI prints a warning that plugins were not validated and mods were not tested.
