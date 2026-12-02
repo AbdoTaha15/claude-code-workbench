@@ -254,3 +254,97 @@ test('a target that became invalid JSON is skipped, reported and kept in the led
   assert.equal(fs.readFileSync(f, 'utf8'), '{ broken');
   assert.equal(readJson(path.join(workbenchDir(h), 'ledger.json')).entries.length, 1);
 });
+
+test('undo leaves a file the user edited after setup alone and reports it skipped', async () => {
+  const h = home();
+  const created = path.join(h, 'notes', 'index.md');
+  const replaced = path.join(h, 'cfg.txt');
+  const untouched = path.join(h, 'plain.txt');
+  const gone = path.join(h, 'gone.txt');
+  fs.writeFileSync(replaced, 'orig\n');
+  await recordAndWriteFile(h, { step: 'scaffold', file: created, content: '# Index\n' });
+  await recordAndWriteFile(h, { step: 'replace', file: replaced, content: 'setup\n' });
+  await recordAndWriteFile(h, { step: 'plain', file: untouched, content: 'p\n' });
+  await recordAndWriteFile(h, { step: 'gone', file: gone, content: 'g\n' });
+  fs.appendFileSync(created, 'my notes\n');
+  fs.writeFileSync(replaced, 'user edit\n');
+  fs.rmSync(gone);
+  const r = await undoAll(h, { apply: true });
+  assert.equal(fs.readFileSync(created, 'utf8'), '# Index\nmy notes\n');
+  assert.equal(fs.readFileSync(replaced, 'utf8'), 'user edit\n');
+  assert.equal(fs.existsSync(untouched), false);
+  assert.deepEqual(r.reverted.map((e) => e.step).sort(), ['gone', 'plain']);
+  assert.deepEqual(r.skipped.map((s) => s.entry.step).sort(), ['replace', 'scaffold']);
+  for (const s of r.skipped) assert.match(s.reason, /modified since setup/);
+  const ledger = readJson(path.join(workbenchDir(h), 'ledger.json'));
+  assert.deepEqual(ledger.entries.map((e) => e.step).sort(), ['replace', 'scaffold']);
+  const run = spawnSync(process.execPath, [BIN, '--apply'], { env: { ...process.env, WORKBENCH_HOME: h }, encoding: 'utf8' });
+  assert.equal(run.status, 0);
+  assert.match(JSON.parse(run.stdout).skipped[0].reason, /modified since setup/);
+  assert.equal(fs.readFileSync(created, 'utf8'), '# Index\nmy notes\n');
+});
+
+test('undo still restores a file whose setup write never happened', async () => {
+  const h = home();
+  const f = path.join(h, 'kept.txt');
+  fs.writeFileSync(f, 'orig\n');
+  await recordAndWriteFile(h, { step: 'a', file: f, content: 'new\n' });
+  fs.writeFileSync(f, 'orig\n'); // as if the write had failed
+  const r = await undoAll(h, { apply: true });
+  assert.equal(r.reverted.length, 1);
+  assert.equal(r.skipped.length, 0);
+  assert.equal(fs.readFileSync(f, 'utf8'), 'orig\n');
+});
+
+test('a failure after reverts is reported with a warning and a re-run does not replay reverted entries', { skip: process.getuid?.() === 0 }, async () => {
+  const h = home();
+  const f = path.join(h, 'proj', 'settings.json');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify({ model: 'x' }, null, 2) + '\n');
+  const g = path.join(h, 'made.txt');
+  await recordAndWriteJson(h, { step: 'j', file: f, pointer: '/model', value: 'y', mode: 'set' });
+  await recordAndWriteFile(h, { step: 'f', file: g, content: 'hi\n' });
+  const claudeDir = path.join(h, '.claude');
+  fs.chmodSync(claudeDir, 0o555); // folder removal after the loop will fail
+  let r;
+  try {
+    r = await undoAll(h, { apply: true });
+  } finally {
+    fs.chmodSync(claudeDir, 0o755);
+  }
+  assert.equal(r.reverted.length, 2);
+  assert.ok(r.warnings.length >= 1);
+  assert.equal(fs.existsSync(g), false);
+  assert.deepEqual(readJson(f), { model: 'x' });
+  const lf = path.join(workbenchDir(h), 'ledger.json');
+  if (fs.existsSync(lf)) assert.deepEqual(readJson(lf).entries, []);
+  // the user changes the key again; a re-run must not replay the reverted entry
+  fs.writeFileSync(f, JSON.stringify({ model: 'mine' }));
+  const r2 = await undoAll(h, { apply: true });
+  assert.deepEqual(r2.reverted, []);
+  assert.deepEqual(readJson(f), { model: 'mine' });
+});
+
+test('the CLI prints the result and a warning when cleanup fails after reverts', { skip: process.getuid?.() === 0 }, () => {
+  const h = home();
+  const g = path.join(h, 'made.txt');
+  const run0 = spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import {recordAndWriteFile} from ${JSON.stringify(new URL('../lib/ledger.mjs', import.meta.url).href)};
+     await recordAndWriteFile(process.env.WORKBENCH_HOME,{step:'f',file:${JSON.stringify(g)},content:'x'});`],
+  { env: { ...process.env, WORKBENCH_HOME: h }, encoding: 'utf8' });
+  assert.equal(run0.status, 0, run0.stderr);
+  const claudeDir = path.join(h, '.claude');
+  fs.chmodSync(claudeDir, 0o555);
+  let run;
+  try {
+    run = spawnSync(process.execPath, [BIN, '--apply'], { env: { ...process.env, WORKBENCH_HOME: h }, encoding: 'utf8' });
+  } finally {
+    fs.chmodSync(claudeDir, 0o755);
+  }
+  assert.equal(run.status, 0);
+  const out = JSON.parse(run.stdout);
+  assert.equal(out.reverted.length, 1);
+  assert.ok(out.warnings.length >= 1);
+  assert.doesNotMatch(run.stderr, /nothing reverted/);
+  assert.equal(fs.existsSync(g), false);
+});

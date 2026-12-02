@@ -1,10 +1,12 @@
 // Setup ledger: every file change setup makes is recorded here first, so /workbench:undo can put it back.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { applyChange, revertChange, parseSettings, serializeSettings, SettingsError } from './settings-json.mjs';
 
 export class LedgerError extends Error {}
+
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
 export const workbenchDir = (home) => path.join(home, '.claude', 'workbench');
 const ledgerPath = (home) => path.join(workbenchDir(home), 'ledger.json');
@@ -68,6 +70,7 @@ function validate(ledger) {
       if (e.mode === 'set' && e.existed && !('previous' in e)) bad(`${at} has no "previous"`);
     } else if (e.kind === 'file') {
       if (e.existed && typeof e.previous !== 'string') bad(`${at} has no previous content`);
+      if (typeof e.sha256 !== 'string') bad(`${at} has no "sha256"`);
     } else bad(`${at} has unknown kind`);
   });
   return ledger;
@@ -113,7 +116,7 @@ export async function recordAndWriteJson(home, { step, file, pointer, value, mod
 export async function recordAndWriteFile(home, { step, file, content, executable = false }) {
   file = path.resolve(file);
   const raw = await readIfExists(file);
-  const entry = { kind: 'file', step, file, existed: raw !== null };
+  const entry = { kind: 'file', step, file, existed: raw !== null, sha256: sha256(Buffer.from(content)) };
   let mode;
   if (raw !== null) {
     const utf8 = raw.toString('utf8');
@@ -133,6 +136,11 @@ export async function recordAndWriteFile(home, { step, file, content, executable
 
 async function revertEntry(e) {
   if (e.kind === 'file') {
+    const cur = await readIfExists(e.file);
+    if (cur === null) return; // already gone (or never written)
+    const previous = e.existed ? Buffer.from(e.previous, e.encoding === 'base64' ? 'base64' : 'utf8') : null;
+    // Only touch the file if it still holds what setup wrote (or still holds the old content: the write never happened).
+    if (sha256(cur) !== e.sha256 && !(previous && cur.equals(previous))) throw new Error('modified since setup');
     if (e.existed) {
       await atomicWrite(e.file, Buffer.from(e.previous, e.encoding === 'base64' ? 'base64' : 'utf8'), e.previousMode);
     } else {
@@ -151,35 +159,48 @@ async function revertEntry(e) {
 /**
  * Revert every recorded change, newest first. Without apply nothing is touched and `plan` lists what would be.
  * A corrupt ledger throws before anything is reverted. An entry that cannot be reverted (for example its file
- * is no longer valid JSON) is reported in `skipped` and stays in the ledger.
+ * is no longer valid JSON, or a plain file was edited after setup) is reported in `skipped` and stays in the ledger.
+ * The ledger is rewritten after each revert; problems after that point come back in `warnings`, not as a throw.
  */
 export async function undoAll(home, { apply }) {
   const ledger = await loadLedger(home);
   const plan = [...ledger.entries].reverse();
-  if (!apply) return { reverted: [], skipped: [], plan };
+  if (!apply) return { reverted: [], skipped: [], plan, warnings: [] };
   const reverted = [];
   const skipped = [];
+  const warnings = [];
+  let remaining = [...ledger.entries];
+  const persist = async () => {
+    try {
+      await saveLedger(home, { ...ledger, entries: remaining });
+    } catch (e) {
+      warnings.push(`could not update the ledger: ${e.message}`);
+    }
+  };
   for (const entry of plan) {
     try {
       await revertEntry(entry);
       reverted.push(entry);
+      remaining = remaining.filter((x) => x !== entry);
+      await persist(); // a re-run must not replay what is already reverted
     } catch (e) {
       skipped.push({ entry, reason: e.message });
     }
   }
-  const dir = workbenchDir(home);
-  if (skipped.length > 0) {
-    ledger.entries = skipped.map((s) => s.entry).reverse();
-    await saveLedger(home, ledger);
-  } else {
+  if (skipped.length === 0) {
+    const dir = workbenchDir(home);
     const inside = (f) => !path.relative(dir, f).startsWith('..');
-    if (reverted.some((e) => e.kind === 'file' && e.existed && inside(e.file))) {
-      // a file that existed before setup was put back inside our folder: keep it
-      await fs.rm(ledgerPath(home), { force: true });
-      await fs.rmdir(dir).catch(() => {});
-    } else {
-      await fs.rm(dir, { recursive: true, force: true });
+    try {
+      if (reverted.some((e) => e.kind === 'file' && e.existed && inside(e.file))) {
+        // a file that existed before setup was put back inside our folder: keep it
+        await fs.rm(ledgerPath(home), { force: true });
+        await fs.rmdir(dir).catch(() => {});
+      } else {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    } catch (e) {
+      warnings.push(`could not remove ${dir}: ${e.message}`);
     }
   }
-  return { reverted, skipped, plan };
+  return { reverted, skipped, plan, warnings };
 }

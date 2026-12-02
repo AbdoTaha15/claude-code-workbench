@@ -24,9 +24,10 @@ function describe(e) {
 try {
   const r = await undoAll(home, { apply });
   const body = apply
-    ? { apply: true, reverted: r.reverted.map(describe), skipped: r.skipped.map((s) => ({ ...describe(s.entry), reason: s.reason })) }
+    ? { apply: true, reverted: r.reverted.map(describe), skipped: r.skipped.map((s) => ({ ...describe(s.entry), reason: s.reason })), warnings: r.warnings }
     : { apply: false, plan: r.plan.map(describe) };
   process.stdout.write(JSON.stringify(body, null, 2) + '\n');
+  for (const w of r.warnings) process.stderr.write(`workbench-undo: warning: ${w}\n`);
 } catch (e) {
   process.stderr.write(`workbench-undo: nothing reverted. ${e.message}\n`);
 }
