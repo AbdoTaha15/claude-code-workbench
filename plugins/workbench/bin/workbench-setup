@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+// workbench-setup <step> [--apply] [--cwd <dir>] [--hq-root <dir>] [--areas <a,b>]
+// Without --apply: print the plan. With --apply: perform its writes through the setup ledger. Never runs `commands`.
+import os from 'node:os';
+import path from 'node:path';
+import { recordAndWriteJson, recordAndWriteFile } from '../lib/ledger.mjs';
+import * as lsp from '../lib/steps/lsp.mjs';
+import * as statusline from '../lib/steps/statusline.mjs';
+import * as denyRules from '../lib/steps/deny-rules.mjs';
+import * as intel from '../lib/steps/intel.mjs';
+import * as memoryScaffold from '../lib/steps/memory-scaffold.mjs';
+
+const STEPS = { lsp, statusline, 'deny-rules': denyRules, intel, 'memory-scaffold': memoryScaffold };
+const usage = 'usage: workbench-setup <lsp|statusline|deny-rules|intel|memory-scaffold> [--apply] [--cwd <dir>] [--hq-root <dir>] [--areas <a,b>]';
+
+const argv = process.argv.slice(2);
+const flag = (name) => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+const step = argv[0];
+if (!STEPS[step]) {
+  process.stderr.write(`workbench-setup: ${usage}\n`);
+  process.exit(2);
+}
+const apply = argv.includes('--apply');
+const ctx = {
+  home: process.env.WORKBENCH_HOME || os.homedir(),
+  cwd: path.resolve(flag('--cwd') ?? process.cwd()),
+  hqRoot: flag('--hq-root') ? path.resolve(flag('--hq-root')) : undefined,
+  areas: (flag('--areas') ?? '').split(',').map((a) => a.trim()).filter(Boolean),
+  pathEnv: process.env.PATH ?? '',
+};
+
+// What the user sees: file contents are summarised, not dumped.
+const show = (w) => {
+  const { kind, executable, ...rest } = w;
+  if (kind === 'file') return { ...rest, value: `(${Buffer.byteLength(w.value)} bytes of file content)` };
+  return rest;
+};
+
+try {
+  const p = STEPS[step].plan(ctx);
+  const body = { step: p.step, writes: p.writes.map(show), commands: p.commands, notes: p.notes };
+  if (apply) {
+    for (const w of p.writes) {
+      if (w.kind === 'file') await recordAndWriteFile(ctx.home, { step, file: w.file, content: w.value, executable: !!w.executable });
+      else await recordAndWriteJson(ctx.home, { step, file: w.file, pointer: w.pointer, value: w.value, mode: w.mode });
+    }
+    body.applied = p.writes.length;
+    body.notes = [...p.notes, ...(p.commands.length ? ['Commands were not run; run them yourself after the user agrees.'] : [])];
+  }
+  process.stdout.write(JSON.stringify(body, null, 2) + '\n');
+} catch (e) {
+  process.stderr.write(`workbench-setup: ${step}: nothing more was changed. ${e.message}\n`);
+}
+process.exit(0);
