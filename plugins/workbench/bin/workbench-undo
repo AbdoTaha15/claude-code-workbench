@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+// workbench-undo [--apply]: show (default) or perform the revert of everything /workbench:setup changed.
+import os from 'node:os';
+import { undoAll } from '../lib/ledger.mjs';
+
+const home = process.env.WORKBENCH_HOME || os.homedir();
+const apply = process.argv.includes('--apply');
+
+// Keep the output small: say what each entry did and how it would be undone, not the stored file contents.
+function describe(e) {
+  const out = { step: e.step, kind: e.kind, file: e.file };
+  if (e.kind === 'json') {
+    out.pointer = e.pointer;
+    out.mode = e.mode;
+    if (e.mode === 'append-unique') out.action = `remove ${e.added.length} added value(s)`;
+    else out.action = e.existed ? 'restore the previous value' : 'remove the key';
+    if (!e.fileExisted) out.action += '; delete the file if it ends up empty';
+  } else {
+    out.action = e.existed ? 'restore the previous content' : 'delete the file';
+  }
+  return out;
+}
+
+try {
+  const r = await undoAll(home, { apply });
+  const body = apply
+    ? { apply: true, reverted: r.reverted.map(describe), skipped: r.skipped.map((s) => ({ ...describe(s.entry), reason: s.reason })) }
+    : { apply: false, plan: r.plan.map(describe) };
+  process.stdout.write(JSON.stringify(body, null, 2) + '\n');
+} catch (e) {
+  process.stderr.write(`workbench-undo: nothing reverted. ${e.message}\n`);
+}
+process.exit(0);

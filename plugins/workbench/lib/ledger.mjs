@@ -1,0 +1,185 @@
+// Setup ledger: every file change setup makes is recorded here first, so /workbench:undo can put it back.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { applyChange, revertChange, parseSettings, serializeSettings, SettingsError } from './settings-json.mjs';
+
+export class LedgerError extends Error {}
+
+export const workbenchDir = (home) => path.join(home, '.claude', 'workbench');
+const ledgerPath = (home) => path.join(workbenchDir(home), 'ledger.json');
+
+const enoent = (e) => e?.code === 'ENOENT';
+
+/** Write via a temp file in the same directory plus rename. Follows a symlinked target instead of replacing it. */
+async function atomicWrite(file, data, mode) {
+  let target = file;
+  try {
+    target = await fs.realpath(file);
+  } catch {}
+  const dir = path.dirname(target);
+  await fs.mkdir(dir, { recursive: true });
+  let m = mode;
+  if (m == null) {
+    try {
+      m = (await fs.stat(target)).mode & 0o777;
+    } catch {
+      m = 0o644;
+    }
+  }
+  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`);
+  try {
+    await fs.writeFile(tmp, data, { mode: m });
+    await fs.chmod(tmp, m);
+    await fs.rename(tmp, target);
+  } catch (e) {
+    await fs.rm(tmp, { force: true });
+    throw e;
+  }
+}
+
+async function readIfExists(file) {
+  try {
+    return await fs.readFile(file);
+  } catch (e) {
+    if (enoent(e)) return null;
+    throw e;
+  }
+}
+
+function validate(ledger) {
+  const bad = (m) => {
+    throw new LedgerError(`ledger is corrupt: ${m}`);
+  };
+  if (ledger === null || typeof ledger !== 'object' || ledger.version !== 1 || !Array.isArray(ledger.entries)) {
+    bad('unexpected shape');
+  }
+  ledger.entries.forEach((e, i) => {
+    const at = `entry ${i}`;
+    if (e === null || typeof e !== 'object') bad(`${at} is not an object`);
+    if (typeof e.step !== 'string') bad(`${at} has no step`);
+    if (typeof e.file !== 'string' || !path.isAbsolute(e.file)) bad(`${at} has no absolute file path`);
+    if (typeof e.existed !== 'boolean') bad(`${at} has no "existed"`);
+    if (e.kind === 'json') {
+      if (typeof e.pointer !== 'string' || !e.pointer.startsWith('/')) bad(`${at} has a bad pointer`);
+      if (e.mode !== 'set' && e.mode !== 'append-unique') bad(`${at} has a bad mode`);
+      if (typeof e.fileExisted !== 'boolean') bad(`${at} has no "fileExisted"`);
+      if (e.mode === 'append-unique' && !Array.isArray(e.added)) bad(`${at} has no "added" list`);
+      if (e.mode === 'set' && e.existed && !('previous' in e)) bad(`${at} has no "previous"`);
+    } else if (e.kind === 'file') {
+      if (e.existed && typeof e.previous !== 'string') bad(`${at} has no previous content`);
+    } else bad(`${at} has unknown kind`);
+  });
+  return ledger;
+}
+
+async function loadLedger(home) {
+  const raw = await readIfExists(ledgerPath(home));
+  if (raw === null) return { version: 1, entries: [] };
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.toString('utf8'));
+  } catch (e) {
+    throw new LedgerError(`ledger is corrupt: ${e.message}`);
+  }
+  return validate(parsed);
+}
+
+const saveLedger = (home, ledger) => atomicWrite(ledgerPath(home), JSON.stringify(ledger, null, 2) + '\n', 0o600);
+
+/**
+ * Record a change to one JSON pointer of a settings-style file, then write the file.
+ * mode 'set': replace the value. mode 'append-unique': value is an array; only values not already present are added.
+ */
+export async function recordAndWriteJson(home, { step, file, pointer, value, mode }) {
+  file = path.resolve(file);
+  const raw = await readIfExists(file);
+  let parsed;
+  try {
+    parsed = raw === null ? { doc: {}, indent: 2, trailingNewline: true } : parseSettings(raw.toString('utf8'));
+  } catch (e) {
+    if (e instanceof SettingsError) throw new SettingsError(`${file}: ${e.message}`);
+    throw e;
+  }
+  const ledger = await loadLedger(home);
+  const change = applyChange(parsed.doc, { pointer, value, mode });
+  if (change === null) return; // already in the requested state: nothing to record, nothing to write
+  ledger.entries.push({ kind: 'json', step, file, pointer, mode, fileExisted: raw !== null, ...change });
+  await saveLedger(home, ledger);
+  await atomicWrite(file, serializeSettings(parsed.doc, parsed), undefined);
+}
+
+/** Record the previous content (or absence) of `file`, then write `content`. */
+export async function recordAndWriteFile(home, { step, file, content, executable = false }) {
+  file = path.resolve(file);
+  const raw = await readIfExists(file);
+  const entry = { kind: 'file', step, file, existed: raw !== null };
+  let mode;
+  if (raw !== null) {
+    const utf8 = raw.toString('utf8');
+    const lossless = Buffer.from(utf8, 'utf8').equals(raw);
+    entry.encoding = lossless ? 'utf8' : 'base64';
+    entry.previous = lossless ? utf8 : raw.toString('base64');
+    entry.previousMode = (await fs.stat(file)).mode & 0o777;
+    mode = executable ? entry.previousMode | 0o111 : entry.previousMode;
+  } else {
+    mode = executable ? 0o755 : 0o644;
+  }
+  const ledger = await loadLedger(home);
+  ledger.entries.push(entry);
+  await saveLedger(home, ledger);
+  await atomicWrite(file, content, mode);
+}
+
+async function revertEntry(e) {
+  if (e.kind === 'file') {
+    if (e.existed) {
+      await atomicWrite(e.file, Buffer.from(e.previous, e.encoding === 'base64' ? 'base64' : 'utf8'), e.previousMode);
+    } else {
+      await fs.rm(e.file, { force: true });
+    }
+    return;
+  }
+  const raw = await readIfExists(e.file);
+  if (raw === null) return; // already gone (or the write never happened): nothing to put back
+  const parsed = parseSettings(raw.toString('utf8'));
+  revertChange(parsed.doc, e);
+  if (!e.fileExisted && Object.keys(parsed.doc).length === 0) await fs.rm(e.file, { force: true });
+  else await atomicWrite(e.file, serializeSettings(parsed.doc, parsed), undefined);
+}
+
+/**
+ * Revert every recorded change, newest first. Without apply nothing is touched and `plan` lists what would be.
+ * A corrupt ledger throws before anything is reverted. An entry that cannot be reverted (for example its file
+ * is no longer valid JSON) is reported in `skipped` and stays in the ledger.
+ */
+export async function undoAll(home, { apply }) {
+  const ledger = await loadLedger(home);
+  const plan = [...ledger.entries].reverse();
+  if (!apply) return { reverted: [], skipped: [], plan };
+  const reverted = [];
+  const skipped = [];
+  for (const entry of plan) {
+    try {
+      await revertEntry(entry);
+      reverted.push(entry);
+    } catch (e) {
+      skipped.push({ entry, reason: e.message });
+    }
+  }
+  const dir = workbenchDir(home);
+  if (skipped.length > 0) {
+    ledger.entries = skipped.map((s) => s.entry).reverse();
+    await saveLedger(home, ledger);
+  } else {
+    const inside = (f) => !path.relative(dir, f).startsWith('..');
+    if (reverted.some((e) => e.kind === 'file' && e.existed && inside(e.file))) {
+      // a file that existed before setup was put back inside our folder: keep it
+      await fs.rm(ledgerPath(home), { force: true });
+      await fs.rmdir(dir).catch(() => {});
+    } else {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+  return { reverted, skipped, plan };
+}
