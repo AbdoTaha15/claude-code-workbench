@@ -1,0 +1,28 @@
+#!/usr/bin/env node
+import os from 'node:os';
+import path from 'node:path';
+import { getPage } from '../lib/docs-cache.mjs';
+
+const baseUrl = process.env.WORKBENCH_DOCS_BASE || 'https://code.claude.com/docs/en';
+const cacheDir = process.env.CLAUDE_PLUGIN_DATA
+  ? path.join(process.env.CLAUDE_PLUGIN_DATA, 'docs')
+  : path.join(process.env.WORKBENCH_HOME || os.homedir(), '.cache', 'workbench', 'docs');
+
+for (const page of process.argv.slice(2)) {
+  let r;
+  try {
+    r = await getPage(page, { cacheDir, baseUrl, ttlMs: 24 * 3600 * 1000, now: Date.now(), fetchImpl: fetch });
+  } catch {
+    r = { text: null, state: 'unavailable', fetchedAt: null };
+  }
+  const iso = r.fetchedAt == null ? '' : new Date(r.fetchedAt).toISOString();
+  const label = {
+    fresh: `fresh ${iso}`,
+    cached: `cached ${iso}`,
+    stale: `STALE cache from ${iso} (fetch failed)`,
+    unavailable: 'unavailable (offline, no cache)',
+  }[r.state];
+  process.stdout.write(`=== ${page} · ${label} ===\n`);
+  if (r.text != null) process.stdout.write(r.text.endsWith('\n') ? r.text : r.text + '\n');
+}
+process.exit(0);
