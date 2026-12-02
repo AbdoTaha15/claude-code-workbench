@@ -1,0 +1,14 @@
+{
+  "name": "workbench",
+  "owner": { "name": "workbench contributors" },
+  "metadata": { "description": "A Claude Code workbench: a bundle plus four small plugins." },
+  "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official"],
+  "plugins": [
+    { "name": "workbench-suite", "source": "./plugins/workbench-suite", "description": "Bundle: installs the workbench core, HQ, memory, Karpathy skills and Superpowers." },
+    { "name": "workbench", "source": "./plugins/workbench", "description": "Workbench core: setup, docs and delegation helpers." },
+    { "name": "workbench-hq", "source": "./plugins/workbench-hq", "description": "Workbench HQ: a live panel of tasks and agents." },
+    { "name": "workbench-memory", "source": "./plugins/workbench-memory", "description": "Workbench memory: short handoff notes between sessions." },
+    { "name": "workbench-intel", "source": "./plugins/workbench-intel", "description": "Workbench intel: optional intelligence helpers." },
+    { "name": "andrej-karpathy-skills", "source": { "source": "github", "repo": "forrestchang/andrej-karpathy-skills" }, "description": "Karpathy-inspired coding guidelines." }
+  ]
+}

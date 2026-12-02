@@ -1,2 +1,5 @@
 .superpowers/
 node_modules/
+scripts/privacy-denylist.txt
+.claude-plugin/types/
+plugins/*/.claude-plugin/types/
