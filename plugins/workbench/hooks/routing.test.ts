@@ -6,6 +6,7 @@ import { chooseModel } from './routing'
 const DEFAULTS = { enabled: true, explore: 'haiku', general: 'sonnet', plan: 'opus' }
 const spawn = (subagentType: string, extra: Partial<Parameters<typeof chooseModel>[0]> = {}) => ({
   subagentType,
+  isBuiltin: true,
   fork: false,
   ...extra,
 })
@@ -31,6 +32,12 @@ test('never overrides an explicit model', () => {
 test('leaves plugin and custom agents alone', () => {
   expect(chooseModel(spawn('superpowers:code-reviewer'), DEFAULTS, false)).toBe(undefined)
   expect(chooseModel(spawn('my-agent'), DEFAULTS, false)).toBe(undefined)
+})
+
+test('leaves an agent file named like a built-in alone', () => {
+  expect(chooseModel(spawn('Explore', { isBuiltin: false }), DEFAULTS, false)).toBe(undefined)
+  expect(chooseModel(spawn('Plan', { isBuiltin: false }), DEFAULTS, false)).toBe(undefined)
+  expect(chooseModel(spawn('general-purpose', { isBuiltin: false }), DEFAULTS, false)).toBe(undefined)
 })
 
 test('skips forks, teammates and workflow agents', () => {
@@ -99,6 +106,14 @@ test('hook leaves plugin agents, forks and teammates alone', async ($, on) => {
   await $.agent.spawn(raised('fork', { fork: true }))
   await $.agent.spawn(raised('general-purpose', { isTeammate: true }))
   expect(seen.map((e) => e.model)).toEqual([undefined, undefined, undefined])
+})
+
+test('hook leaves a project or user agent named Explore alone', async ($, on) => {
+  const seen = engine(on)
+  // What a session raises for .claude/agents/Explore.md: provider project/user, not engine/core.
+  await $.agent.spawn(raised('Explore', { provider: { plugin: 'project', tier: 'user' } }))
+  await $.agent.spawn(raised('Plan', { provider: { plugin: 'user', tier: 'user' } }))
+  expect(seen.map((e) => e.model)).toEqual([undefined, undefined])
 })
 
 test('hook does nothing when routing is off', { options: { routing_enabled: false } }, async ($, on) => {

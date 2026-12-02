@@ -2,6 +2,8 @@ import type { AgentSpawnResult, On, PluginOptions } from 'claude-code'
 
 export type SpawnFacts = {
   subagentType: string
+  // The engine's own definition (provider `engine`), not an agent file or plugin of the same name.
+  isBuiltin: boolean
   model?: string
   fork: boolean
   isTeammate?: true
@@ -20,7 +22,7 @@ const BUILT_INS: Readonly<Record<string, 'explore' | 'general' | 'plan'>> = {
 // The model to set on a spawn, or undefined to leave it as the call made it.
 export function chooseModel(input: SpawnFacts, cfg: RoutingConfig, forced: boolean): string | undefined {
   if (!cfg.enabled || forced) return undefined
-  if (input.fork || input.isTeammate || input.workflow !== undefined) return undefined
+  if (!input.isBuiltin || input.fork || input.isTeammate || input.workflow !== undefined) return undefined
   if (input.model) return undefined
   const key = Object.hasOwn(BUILT_INS, input.subagentType) ? BUILT_INS[input.subagentType] : undefined
   return key ? cfg[key] || undefined : undefined
@@ -57,8 +59,9 @@ export async function subagentModelForced($: { env: Env; settings: SettingsReade
 export function registerRouting(on: On, options: PluginOptions): void {
   const cfg = routingConfig(options)
   on('agent.spawn', async ($, e, next): Promise<AgentSpawnResult> => {
-    if (chooseModel(e, cfg, false) === undefined) return next(e)
-    const model = chooseModel(e, cfg, await subagentModelForced($))
+    const facts = { ...e, isBuiltin: e.provider.plugin === 'engine' }
+    if (chooseModel(facts, cfg, false) === undefined) return next(e)
+    const model = chooseModel(facts, cfg, await subagentModelForced($))
     return next(model ? { ...e, model } : e)
   }).catch(($, e, next) => next(e))
 }
