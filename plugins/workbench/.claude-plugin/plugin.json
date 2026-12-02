@@ -3,5 +3,34 @@
   "version": "0.1.0",
   "description": "Workbench core: setup, docs and delegation helpers.",
   "license": "MIT",
-  "engines": { "claude-code": ">=2.1.334" }
+  "engines": { "claude-code": ">=2.1.334" },
+  "userConfig": {
+    "routing_enabled": {
+      "type": "boolean",
+      "title": "Automatic model routing",
+      "description": "Let the routing hook set a default model on built-in subagents (Explore, general-purpose, Plan) when the call gives none.",
+      "default": true
+    },
+    "model_explore": {
+      "type": "string",
+      "title": "Model for Explore",
+      "description": "Model for Explore subagents and search, read, summarise and collect work.",
+      "options": ["haiku", "sonnet", "opus", "fable"],
+      "default": "haiku"
+    },
+    "model_general": {
+      "type": "string",
+      "title": "Model for general-purpose",
+      "description": "Model for general-purpose subagents and implementation, test and docs work.",
+      "options": ["haiku", "sonnet", "opus", "fable"],
+      "default": "sonnet"
+    },
+    "model_plan": {
+      "type": "string",
+      "title": "Model for Plan",
+      "description": "Model for Plan subagents and hard debugging, multi-file refactors, design or security review.",
+      "options": ["haiku", "sonnet", "opus", "fable"],
+      "default": "opus"
+    }
+  }
 }
