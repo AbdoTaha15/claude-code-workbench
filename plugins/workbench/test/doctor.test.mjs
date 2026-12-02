@@ -334,3 +334,34 @@ test('CLI prints JSON by default and a text table with --text, exit 0 either way
   assert.match(t.stdout, /fix:/);
   assert.match(t.stdout, /ok\s+node/);
 });
+
+test('always-on-context treats quoted and CRLF `paths` frontmatter as scoped', async () => {
+  const f = healthy();
+  const big = 'c'.repeat(9000);
+  const rules = path.join(f.cwd, '.claude', 'rules');
+  put(path.join(rules, 'dq.md'), `---\n"paths":\n  - "src/**"\n---\n${big}`);
+  put(path.join(rules, 'sq.md'), `---\n'paths': "src/**"\n---\n${big}`);
+  put(path.join(rules, 'crlf.md'), `---\r\npaths:\r\n  - "src/**"\r\n---\r\n${big}`);
+  put(path.join(rules, 'inline.md'), `---\npaths: ["src/**", "lib/**"]\n---\n${big}`);
+  put(path.join(rules, 'flush.md'), `---\npaths:\n- "src/**"\n---\n${big}`);
+  const c = get(await runDoctor(f.home, f.cwd, opts(f)), 'always-on-context');
+  assert.equal(c.status, 'ok', c.message);
+});
+
+test('always-on-context treats an empty `paths:` value as always-on', async () => {
+  for (const fm of ['paths:', 'paths: []', 'paths: ""', "paths: ''", 'paths:\ndescription: x', '"paths":']) {
+    const f = healthy();
+    put(path.join(f.cwd, '.claude', 'rules', 'r.md'), `---\n${fm}\n---\n${'c'.repeat(9000)}`);
+    const c = get(await runDoctor(f.home, f.cwd, opts(f)), 'always-on-context');
+    assert.equal(c.status, 'warn', `frontmatter ${JSON.stringify(fm)}`);
+  }
+});
+
+test('always-on-context counts each file once when cwd is the home folder', async () => {
+  const f = healthy();
+  put(path.join(f.home, '.claude', 'CLAUDE.md'), 'a'.repeat(5000));
+  put(path.join(f.home, '.claude', 'rules', 'r.md'), 'b'.repeat(100));
+  const c = get(await runDoctor(f.home, f.home, opts(f)), 'always-on-context');
+  assert.equal(c.status, 'ok');
+  assert.match(c.message, /5,100 characters/);
+});

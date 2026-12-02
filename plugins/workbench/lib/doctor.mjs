@@ -62,10 +62,29 @@ function mdFiles(dir) {
   return out;
 }
 
-/** True when the rule file's frontmatter has a `paths:` key (it only loads for matching files). */
+const EMPTY_VALUE = /^(\[\s*\]|""|''|\{\s*\}|~|null)?$/;
+
+/**
+ * True when the rule file's frontmatter has a `paths` key with at least one pattern (it then loads only for
+ * matching files). The key may be quoted; an empty value (nothing, `[]`, `""`) names no pattern, so it is not scoped.
+ */
 function isPathScoped(text) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  return !!m && /^paths\s*:/m.test(m[1]);
+  if (!m) return false;
+  const lines = m[1].split(/\r?\n/);
+  const i = lines.findIndex((l) => /^["']?paths["']?\s*:/.test(l));
+  if (i < 0) return false;
+  const value = lines[i].replace(/^["']?paths["']?\s*:/, '').replace(/\s+#.*$/, '').trim();
+  if (!EMPTY_VALUE.test(value)) return true;
+  if (value !== '') return false; // an explicitly empty inline value
+  for (const l of lines.slice(i + 1)) {
+    if (/^\s*(#.*)?$/.test(l)) continue;
+    const item = /^\s*-\s*(.*)$/.exec(l);
+    if (!item) return false;
+    const v = item[1].replace(/\s+#.*$/, '').trim();
+    if (v !== '' && !EMPTY_VALUE.test(v)) return true;
+  }
+  return false;
 }
 
 function checkContext(home, cwd) {
@@ -78,9 +97,18 @@ function checkContext(home, cwd) {
     ...mdFiles(path.join(cwd, '.claude', 'rules')),
   ];
   const found = [];
+  const seen = new Set();
   for (const file of candidates) {
     const text = readText(file);
     if (text === null) continue;
+    let real;
+    try {
+      real = fs.realpathSync(file);
+    } catch {
+      real = path.resolve(file);
+    }
+    if (seen.has(real)) continue; // cwd inside or equal to home reaches the same file twice
+    seen.add(real);
     if (file.includes(`${path.sep}rules${path.sep}`) && isPathScoped(text)) continue;
     found.push({ file, chars: text.length });
   }
