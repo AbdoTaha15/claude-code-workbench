@@ -213,23 +213,27 @@ export function agentTree(list: AgentInfo[], now: number): AgentVM[] {
 }
 
 /**
- * Spend per model, largest first: each subagent's own cost under its model,
- * and the main loop's under `main.model`. `main.costUsd` is the session's
- * total (`$.session.usage().cost.usd`, which holds the subagents' share), so
- * the main loop's own share is what is left of it once theirs is taken out.
- * All figures are estimates. Models with nothing spent are left out.
+ * Spend per model, largest first: each subagent's own cost under its model
+ * (an `AgentVM` fits), and the main loop's under `main.model`.
+ * `main.sessionUsd` is the session's total (`$.session.usage().cost.usd`,
+ * which holds the subagents' share), so the main loop's own share is what is
+ * left of it once theirs is taken out. All figures are estimates. Models with
+ * nothing spent are left out.
  */
-export function spendByModel(list: AgentInfo[], main: { model: string; costUsd: number }): { model: string; costUsd: number }[] {
+export function spendByModel(
+  list: readonly { model?: string; costUsd?: number }[],
+  main: { model: string; sessionUsd: number },
+): { model: string; costUsd: number }[] {
   const by = new Map<string, number>()
   let agents = 0
   for (const a of list) {
-    const usd = a.cost?.usd
+    const usd = a.costUsd
     if (typeof usd !== 'number' || !Number.isFinite(usd) || usd <= 0) continue
     const model = a.model ?? 'unknown'
     by.set(model, (by.get(model) ?? 0) + usd)
     agents += usd
   }
-  const own = Math.max(0, (Number.isFinite(main.costUsd) ? main.costUsd : 0) - agents)
+  const own = Math.max(0, (Number.isFinite(main.sessionUsd) ? main.sessionUsd : 0) - agents)
   if (own > 0) by.set(main.model, (by.get(main.model) ?? 0) + own)
   return [...by].map(([model, costUsd]) => ({ model, costUsd })).sort((a, b) => b.costUsd - a.costUsd)
 }

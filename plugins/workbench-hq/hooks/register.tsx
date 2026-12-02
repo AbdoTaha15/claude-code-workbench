@@ -3,9 +3,11 @@ import type { AgentInfo, EngineInterface, Register, SessionUsage, Timer } from '
 
 import type { HqUsage } from '../types'
 import { agentTree, applyTaskCall } from './model'
+import { registerCommand, registerView } from './view'
 
 // The panel's state (types/index.d.ts). Bump the `tasks` tag when Task's fields
 // change: what an earlier version kept with the transcript then reads as empty.
+// view.tsx names the same atoms again (its reads must spell them): change both.
 export const tasksAtom = atom({ plugin: 'workbench-hq', key: 'tasks' } as const, [], { shape: 'tasks-1' })
 export const tabAtom = atom({ plugin: 'workbench-hq', key: 'tab' } as const, 'both')
 export const agentsAtom = atom({ plugin: 'workbench-hq', key: 'agents' } as const, [])
@@ -41,6 +43,12 @@ let isPolling = false
 // hold a list taken before that agent began, so it must not stop the poll.
 let isRearmed = false
 
+// The main loop's effort, which only turn.step tells (Ruling N). Usage writes
+// keep it: the poll and session.measure know nothing of it.
+const keepEffort = (next: HqUsage, prev: HqUsage): HqUsage =>
+  prev.effort !== undefined && next.effort === undefined ? { ...next, effort: prev.effort } : next
+let mainEffort: string | undefined
+
 async function tick($: EngineInterface): Promise<void> {
   if (isPolling) return
   isPolling = true
@@ -53,7 +61,7 @@ async function tick($: EngineInterface): Promise<void> {
       $.clock.now(),
     ])
     await update($, agentsAtom, () => agentTree(list, now))
-    await update($, usageAtom, () => usageOf(u, model))
+    await update($, usageAtom, (prev) => keepEffort(usageOf(u, model), prev))
     if (!list.some((a) => GOING.has(a.status)) && !isRearmed) {
       timer?.cancel()
       timer = undefined
@@ -74,7 +82,7 @@ function startPolling($: EngineInterface): void {
   timer = $.clock.every(POLL_MS, () => void tick($))
 }
 
-export const register: Register = (on) => {
+export const register: Register = (on, options) => {
   on('tool.call', { tool: ['TaskCreate', 'TaskUpdate', 'TodoWrite'] }, async ($, e, next) => {
     const ran = await next(e)
     if (ran.deny !== undefined || ran.isError) return ran
@@ -105,6 +113,8 @@ export const register: Register = (on) => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    // `/workbench-hq:hq`, which opens the pane; a refusal costs the command alone.
+    await registerCommand($).catch(() => undefined)
     // One look, not a poll: agents a resumed session already runs, and a first
     // reading for the usage tiles.
     const [list, u, model] = await Promise.all([
@@ -112,7 +122,7 @@ export const register: Register = (on) => {
       $.session.usage().catch(() => undefined),
       $.session.model().catch(() => undefined),
     ])
-    if (u) await update($, usageAtom, () => usageOf(u, model))
+    if (u) await update($, usageAtom, (prev) => keepEffort(usageOf(u, model), prev))
     if (list.some((a) => GOING.has(a.status))) startPolling($)
     return started
   }).catch(($, e, next) => next(e))
@@ -122,7 +132,25 @@ export const register: Register = (on) => {
   on('session.measure', async ($, e, next) => {
     const measured = await next(e)
     const model = await $.session.model().catch(() => undefined)
-    await update($, usageAtom, () => usageOf(e, model))
+    await update($, usageAtom, (prev) => keepEffort(usageOf(e, model), prev))
     return measured
   }).catch(($, e, next) => next(e))
+
+  // The main row's effort: read from each main-loop model step, never changed.
+  // The write is not awaited, so the request is not held for it.
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId === undefined && e.effort !== undefined && String(e.effort) !== mainEffort) {
+      const effort = String(e.effort)
+      mainEffort = effort
+      void update($, usageAtom, (prev) => ({ ...prev, effort })).catch(() => {
+        mainEffort = undefined
+      })
+    }
+    return yield* next(e)
+  }).catch(async function* ($, e, next) {
+    return yield* next(e)
+  })
+
+  // The band, the pane and the agent rows.
+  registerView(on, options)
 }

@@ -268,22 +268,28 @@ test('agentTree nests children under parentId and puts running first', () => {
 
 test('spendByModel sums subagent cost per model plus main', () => {
   const list = [
-    agent('x', { model: 'claude-haiku', cost: { usd: 0.5 } }),
-    agent('y', { model: 'claude-haiku', cost: { usd: 0.25 } }),
-    agent('z', { model: 'claude-opus', cost: { usd: 1 } }),
-    agent('w', { model: 'claude-sonnet' }),
+    { model: 'claude-haiku', costUsd: 0.5 },
+    { model: 'claude-haiku', costUsd: 0.25 },
+    { model: 'claude-opus', costUsd: 1 },
+    { model: 'claude-sonnet' },
   ]
-  // `main.costUsd` is the session total, which holds the subagents' share:
+  // `main.sessionUsd` is the session total, which holds the subagents' share:
   // the main loop's own share is what is left of it.
-  expect(spendByModel(list, { model: 'claude-opus', costUsd: 3 })).toEqual([
+  expect(spendByModel(list, { model: 'claude-opus', sessionUsd: 3 })).toEqual([
     { model: 'claude-opus', costUsd: 2.25 },
     { model: 'claude-haiku', costUsd: 0.75 },
   ])
-  expect(spendByModel([], { model: 'claude-opus', costUsd: 0 })).toEqual([])
+  expect(spendByModel([], { model: 'claude-opus', sessionUsd: 0 })).toEqual([])
   // A total behind the agents' sum (a reset ledger) never goes below zero.
-  expect(spendByModel(list, { model: 'claude-fable', costUsd: 1 })).toEqual([
+  expect(spendByModel(list, { model: 'claude-fable', sessionUsd: 1 })).toEqual([
     { model: 'claude-opus', costUsd: 1 },
     { model: 'claude-haiku', costUsd: 0.75 },
+  ])
+  // The rows the poll keeps fit as they are.
+  const rows = agentTree([agent('x', { model: 'claude-sonnet', cost: { usd: 0.4 } })], 2_000)
+  expect(spendByModel(rows, { model: 'claude-opus', sessionUsd: 1 })).toEqual([
+    { model: 'claude-opus', costUsd: 0.6 },
+    { model: 'claude-sonnet', costUsd: 0.4 },
   ])
 })
 
@@ -519,4 +525,54 @@ test('a failing poll skips the tick and keeps polling', async ($, on) => {
   await clock.advance(5_000)
   expect(lists()).toBe(3)
   expect(state.last('agents')?.value).toMatchObject([{ id: 'a' }])
+})
+
+// What a model step answers beneath the plugin, whole.
+const STEP = { turnId: 't1', index: 0, answer: 'ok', toolUses: [], stopReason: 'end_turn', usage: null } as const
+
+test('turn.step on the main loop records its effort and passes the step on unchanged', async ($, on) => {
+  const state = writes(on)
+  const clock = mock.clock(on, { now: 0 })
+  const seen: unknown[] = []
+  on('turn.step', async function* (_, e) {
+    seen.push(e)
+    yield { kind: 'text', index: 0, text: 'ok' } as const
+    return STEP
+  })
+  const step = { turnId: 't1', index: 0, model: 'claude-opus', effort: 'high', messageCount: 3 } as const
+
+  const stream = $.turn.step(step)
+  const chunks: unknown[] = []
+  let r = await stream.next()
+  for (; !r.done; r = await stream.next()) chunks.push(r.value)
+  // The step's result, as returned at the stream's end, is what was beneath.
+  expect(r.value).toEqual(STEP)
+  expect(chunks).toEqual([{ kind: 'text', index: 0, text: 'ok' }])
+  expect(seen).toEqual([step])
+  await clock.settle()
+  expect(state.last('usage')?.value).toMatchObject({ effort: 'high' })
+
+  // A subagent's step leaves the main row alone.
+  const sub = $.turn.step({ ...step, effort: 'low', agentId: 'a1' })
+  for await (const _ of sub) void _
+  await clock.settle()
+  expect(state.of('usage')).toHaveLength(1)
+})
+
+test('usage writes keep the effort turn.step recorded', async ($, on) => {
+  const state = writes(on)
+  const { clock } = poller(on, { list: [] })
+  on('turn.step', async function* () {
+    return STEP
+  })
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus', effort: 'max', messageCount: 1 })) void _
+  await clock.settle()
+  await $.session.measure({
+    context: { window: 200_000, tokens: 100_000, percent: 50 },
+    rateLimits: [],
+    cost: { usd: 7.5 },
+    changed: ['cost'],
+  })
+  expect(state.last('usage')?.value).toEqual({ costUsd: 7.5, model: 'claude-opus', ctxPct: 50, effort: 'max' })
 })
