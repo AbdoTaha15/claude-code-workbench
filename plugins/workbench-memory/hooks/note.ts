@@ -1,49 +1,21 @@
 // The handoff note: pure functions from what the session did to the text the
-// next session reads. No `$`, no I/O. lib/handoff.mjs holds the Node side's
-// copies of projectSlug, scrub, capNote and the summary names (Ruling C): the
-// tests pin both to the same values.
+// next session reads. No `$`, no I/O. Slug, scrub, cap and the summary names
+// come from lib/handoff-core.mjs, the one copy the Node scripts use too.
+import { KEEP_SUMMARIES, NOTE_MAX, capNote, projectSlug, scrub, summariesToPrune, summaryName } from '../lib/handoff-core.mjs'
 import type { NoteTask, TaskStatus } from '../types'
 
-export const NOTE_MAX = 1200
+export { KEEP_SUMMARIES, NOTE_MAX, capNote, projectSlug, scrub, summariesToPrune, summaryName }
+
 export const PROMPT_MAX = 300
 export const FILES_MAX = 15
-export const KEEP_SUMMARIES = 10
 export const DEFAULT_PHASE = 'Tasks'
-
-/**
- * The project's folder name under `handoff/`: the directory with every `/`
- * (and `\` and `:`, for Windows paths) turned into `-`, leading `-` dropped.
- */
-export function projectSlug(root: string): string {
-  const trimmed = root.length > 1 ? root.replace(/[\\/]+$/, '') : root
-  const slug = trimmed.replace(/[\\/:]/g, '-').replace(/^-+/, '')
-  return slug === '' || slug === '.' || slug === '..' ? 'root' : slug
-}
 
 /** Where a project's notes live: `<data>/handoff/<slug>`. */
 export function handoffDir(data: string, root: string): string {
   return `${data.replace(/[\\/]+$/, '')}/handoff/${projectSlug(root)}`
 }
 
-const SECRETS: RegExp[] = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
-  /AKIA[0-9A-Z]{16}/g,
-  /sk-[A-Za-z0-9_-]{20,}/g,
-  /gh[pousr]_[A-Za-z0-9]{30,}/g,
-  /xox[abposr]-[A-Za-z0-9-]{10,}/g,
-  /(password|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi,
-]
-
-/** Replaces anything that looks like a key, a token or a password with `[redacted]`. */
-export function scrub(text: string): string {
-  return SECRETS.reduce((out, re) => out.replace(re, '[redacted]'), text)
-}
-
-/** Cuts a note to `max` characters, the last one an ellipsis when cut. */
-export function capNote(text: string, max = NOTE_MAX): string {
-  return text.length <= max ? text : `${text.slice(0, max - 1)}…`
-}
-
+// Callers scrub first: cutting can leave a secret too short for its pattern.
 const oneLine = (text: string, max: number) => {
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length <= max ? flat : `${flat.slice(0, max)}…`
@@ -80,7 +52,7 @@ export function renderRollingNote(input: RollingNoteInput): string {
     const lines = phases.get(phase) ?? []
     phases.set(phase, lines)
     if (t.status === 'completed') continue
-    lines.push(`- ${oneLine(scrub(t.subject), 120)} (${LABEL[t.status] ?? oneLine(t.status, 20)})`)
+    lines.push(`- ${oneLine(scrub(t.subject), 120)} (${LABEL[t.status] ?? oneLine(scrub(t.status), 20)})`)
   }
   const tasks = [...phases].flatMap(([phase, lines]) => lines.map((line) => ({ phase, line })))
   const files = input.files.map((f) => oneLine(scrub(f), 160)).filter(Boolean)
@@ -116,20 +88,10 @@ export function renderRollingNote(input: RollingNoteInput): string {
   return capNote(scrub(note))
 }
 
-/** A summary's file name: the time as ISO 8601 to the second, `:` as `-`. */
-export function summaryName(now: number): string {
-  return `${new Date(now).toISOString().slice(0, 19).replace(/:/g, '-')}Z.md`
-}
-
-const SUMMARY_NAME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.md$/
-
-/** The summaries past the newest `keep`, oldest last; other names are never listed. */
-export function summariesToPrune(names: readonly string[], keep = KEEP_SUMMARIES): string[] {
-  return names
-    .filter((n) => SUMMARY_NAME.test(n))
-    .sort()
-    .reverse()
-    .slice(keep)
+/** Rolling notes that say the same, whatever their `Updated` line (Ruling W). */
+export function isSameNote(a: string, b: string): boolean {
+  const body = (note: string) => note.replace(/^Updated [^\n]*\n?/, '').trim()
+  return body(a) === body(b)
 }
 
 /** A path inside the project as relative to it; any other as given. */
@@ -227,7 +189,8 @@ export function summaryPrompt(messages: readonly { role: string; text: string }[
   const lines: string[] = []
   let size = 0
   for (const m of [...messages].reverse()) {
-    const body = oneLine(m.text, 800)
+    // Scrubbed whole, then cut: a cut can shorten a secret past its pattern.
+    const body = oneLine(scrub(m.text), 800)
     if (!body) continue
     const line = `${m.role}: ${body}`
     if (size + line.length > EXCERPT_MAX) break
@@ -236,7 +199,7 @@ export function summaryPrompt(messages: readonly { role: string; text: string }[
   }
   const parts = [
     INSTRUCTIONS,
-    `Rolling note:\n${latest.trim() || '(none)'}`,
+    `Rolling note:\n${scrub(latest).trim() || '(none)'}`,
     `Last messages, oldest first:\n${lines.join('\n') || '(none)'}`,
   ]
   return scrub(parts.join('\n\n'))

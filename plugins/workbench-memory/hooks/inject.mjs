@@ -11,10 +11,13 @@ function main() {
   const input = JSON.parse(readFileSync(0, 'utf8'))
   if (!input || input.source !== 'startup') return
   const data = process.env.CLAUDE_PLUGIN_DATA
-  // The session's directory at startup: where the mod filed its notes (Ruling S).
+  // The project the mod files notes under: CLAUDE_PROJECT_DIR, the same
+  // variable it reads (Ruling S); stdin `cwd`, the launch directory at
+  // startup, when the variable is missing.
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined
-  if (!data || !cwd) return
-  const dir = handoffDir(data, cwd)
+  const project = process.env.CLAUDE_PROJECT_DIR || cwd
+  if (!data || !project) return
+  const dir = handoffDir(data, project)
 
   // latest.md and every summary; the newest by modification time.
   const names = readdirSync(dir).filter((n) => n === 'latest.md' || SUMMARY_NAME.test(n))

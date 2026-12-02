@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { projectSlug, scrub } from '../lib/handoff.mjs'
+import { projectSlug } from '../lib/handoff.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const INJECT = join(here, '..', 'hooks', 'inject.mjs')
@@ -41,20 +41,6 @@ const start = (source = 'startup', cwd = PROJECT) => ({
   session_id: 's1', transcript_path: '', cwd, hook_event_name: 'SessionStart', source,
 })
 
-// The same table as hooks/note.test.ts: the mod (writer) and inject.mjs
-// (reader) resolve one folder for one project directory (Ruling S).
-const SLUGS = [
-  ['/projects/my-app', 'projects-my-app'],
-  ['/projects/my-app/', 'projects-my-app'],
-  ['/srv/a b/c.d', 'srv-a b-c.d'],
-  ['C:\\Users\\dev\\app', 'C--Users-dev-app'],
-  ['/', 'root'],
-]
-
-test('projectSlug matches the mod for the same project directory', () => {
-  for (const [root, slug] of SLUGS) assert.equal(projectSlug(root), slug)
-})
-
 test('inject reads the folder the mod writes for the same project', () => {
   const data = tmp()
   // Where the mod's turn.complete writes for /projects/my-app (note.test.ts).
@@ -84,6 +70,18 @@ test('inject prints the newest fresh note only on startup', () => {
   assert.equal(inject(data, start('startup', '/projects/other')), '')
 })
 
+test('inject reads CLAUDE_PROJECT_DIR first and falls back to stdin cwd (Ruling S)', () => {
+  const data = tmp()
+  note(data, 'latest.md', 'From the env project.', 1000)
+  // The env names the project the mod filed under; stdin cwd differs.
+  assert.match(inject(data, start('startup', '/projects/my-app/sub'), { CLAUDE_PROJECT_DIR: PROJECT }), /From the env project\.$/)
+  // An env naming another project wins over a cwd that would match.
+  assert.equal(inject(data, start(), { CLAUDE_PROJECT_DIR: '/projects/other' }), '')
+  // No env: stdin cwd.
+  assert.match(inject(data, start()), /From the env project\.$/)
+  assert.equal(inject(data, start('startup', '/projects/my-app/sub')), '')
+})
+
 test('inject prints nothing for a note 8 days old', () => {
   const data = tmp()
   note(data, 'latest.md', 'old', 8 * DAY)
@@ -111,11 +109,6 @@ test('inject exits 0 with no stdout on any error', () => {
   // An empty note is no note.
   note(data, 'latest.md', '   \n', 1000)
   assert.equal(inject(data, start()), '')
-})
-
-test('scrub redacts on the Node side as the mod does', () => {
-  const gh = 'gh' + 'p_' + 'x'.repeat(36)
-  assert.equal(scrub(`a ${gh} b password=hunter2`), 'a [redacted] b [redacted]')
 })
 
 // --- bin/workbench-handoff: what the handoff skill runs -----------------------

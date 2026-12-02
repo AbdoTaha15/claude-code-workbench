@@ -6,11 +6,13 @@ import {
   applyTaskCall,
   cleanSummary,
   handoffDir,
+  isSameNote,
   relativeTo,
   rememberFile,
   renderRollingNote,
   summariesToPrune,
   summaryName,
+  scrub,
   summaryPrompt,
 } from './note'
 
@@ -55,7 +57,13 @@ async function writeLatest($: EngineInterface): Promise<void> {
     branch: copy?.branch ?? null,
     now,
   })
-  await $.fs.write(`${handoffDir(at.data, at.root)}/latest.md`, note)
+  // Only a note that says something new is written (Ruling W): an unchanged
+  // turn keeps latest.md's time, so a newer summary or /handoff note stays the
+  // newest file and is the one injected.
+  const path = `${handoffDir(at.data, at.root)}/latest.md`
+  const prior = await $.fs.read(path).catch(() => undefined)
+  if (prior !== undefined && isSameNote(prior, note)) return
+  await $.fs.write(path, note)
 }
 
 // The Haiku summary at compaction. Any failure, abort or empty reply writes
@@ -84,7 +92,9 @@ export const register: Register = (on) => {
   on('prompt.submit', async ($, e, next) => {
     const entered = await next(e)
     if (entered.drop !== undefined || e.command || e.isMeta || !PERSON.has(e.origin.kind)) return entered
-    const prompt = entered.text.slice(0, PROMPT_KEEP)
+    // Scrubbed whole, then cut: a cut can leave a key with no END line, or a
+    // token too short for its pattern.
+    const prompt = scrub(entered.text).slice(0, PROMPT_KEEP)
     await update($, workAtom, (work) => ({ ...work, prompt }), { lasts: 'transcript' }).catch(() => undefined)
     return entered
   }).catch(($, e, next) => next(e))

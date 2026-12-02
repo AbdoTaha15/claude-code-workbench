@@ -9,41 +9,25 @@ import {
   scrub,
   summariesToPrune,
   summaryName,
+  summaryPrompt,
 } from './note'
+import * as core from '../lib/handoff-core.mjs'
 
 // Fake secrets are built from pieces so no scanner reads the source as one.
-const AWS = 'AKIA' + 'ABCDEFGHIJKLMNOP'
 const OPENAI = 'sk-' + 'a1B2c3D4e5F6g7H8i9J0kL'
 const GITHUB = 'gh' + 'p_' + 'x'.repeat(36)
-const SLACK = 'xox' + 'b-' + '1234567890-abcdef'
-const KEY = '-----BEGIN RSA PRIVATE ' + 'KEY-----\nMIIEow\nIBAAK\n-----END RSA PRIVATE ' + 'KEY-----'
+// A key long enough that any cut lands inside it: 1.7 KB of body.
+const BODY = Array.from({ length: 27 }, (_, i) => `QUJD${String(i).padStart(2, '0')}${'k'.repeat(58)}`).join('\n')
+const LONG_KEY = `-----BEGIN RSA PRIVATE ${'KEY'}-----\n${BODY}\n-----END RSA PRIVATE ${'KEY'}-----`
 
-test('scrub redacts each pattern', () => {
-  expect(scrub(`aws ${AWS} end`)).toBe('aws [redacted] end')
-  expect(scrub(`key ${OPENAI} end`)).toBe('key [redacted] end')
-  expect(scrub(`gh ${GITHUB} end`)).toBe('gh [redacted] end')
-  expect(scrub(`slack ${SLACK} end`)).toBe('slack [redacted] end')
-  expect(scrub(`pem\n${KEY}\nafter`)).toBe('pem\n[redacted]\nafter')
-  expect(scrub('db Password: hunter2 ok')).toBe('db [redacted] ok')
-  expect(scrub('SECRET=abc123 TOKEN = xyz API_KEY:k1 api-key=k2 apikey=k3')).toBe(
-    '[redacted] [redacted] [redacted] [redacted] [redacted]',
-  )
-  // Words that only look like the names are left alone.
-  expect(scrub('max_tokens is 1024; the token budget; sk-short')).toBe('max_tokens is 1024; the token budget; sk-short')
-})
-
-// The same table as test/inject.test.mjs: the mod (writer) and inject.mjs
-// (reader) resolve one folder for one project directory (Ruling S).
-const SLUGS: [string, string][] = [
-  ['/projects/my-app', 'projects-my-app'],
-  ['/projects/my-app/', 'projects-my-app'],
-  ['/srv/a b/c.d', 'srv-a b-c.d'],
-  ['C:\\Users\\dev\\app', 'C--Users-dev-app'],
-  ['/', 'root'],
-]
-
-test('projectSlug turns the project directory into one folder name', () => {
-  for (const [root, slug] of SLUGS) expect(projectSlug(root)).toBe(slug)
+// The scrub and slug tables run once, against the shared module
+// (test/handoff-core.test.mjs); the mod must use that module, not a copy.
+test('note.ts uses the shared core', () => {
+  expect(scrub).toBe(core.scrub)
+  expect(projectSlug).toBe(core.projectSlug)
+  expect(summaryName).toBe(core.summaryName)
+  expect(summariesToPrune).toBe(core.summariesToPrune)
+  expect(NOTE_MAX).toBe(core.NOTE_MAX)
   expect(handoffDir('/data/', '/projects/my-app')).toBe('/data/handoff/projects-my-app')
 })
 
@@ -97,6 +81,19 @@ test('keeps only the newest 10 summaries', () => {
   expect(summaryName(Date.UTC(2026, 11, 3, 1, 2, 3, 456))).toBe('2026-12-03T01-02-03Z.md')
 })
 
+test('summaryPrompt scrubs each message before cutting it', () => {
+  const prompt = summaryPrompt(
+    [
+      { role: 'user', text: `Here is the key:\n${LONG_KEY}\nthanks` },
+      { role: 'assistant', text: `${'a'.repeat(790)} ${OPENAI} and more` },
+    ],
+    '',
+  )
+  expect(prompt).not.toContain('QUJD')
+  expect(prompt).not.toContain('sk-')
+  expect(prompt).toContain('[redacted]')
+})
+
 // --- Hooks, through the engine ---------------------------------------------
 
 const DATA = '/data/workbench-memory'
@@ -108,15 +105,16 @@ type Fs = {
   removed: string[]
   files: Record<string, string>
   isWriteRefused: boolean
-  // Lets work the plugin left running unawaited finish.
+  // Lets work the plugin left running unawaited finish; moves the clock on.
   settle: () => Promise<void>
+  advance: (ms: number) => Promise<void>
 }
 
 // The engine beneath the plugin: its environment, project, branch, clock and
 // files answered from memory.
 function engine(on: On, files: Record<string, string> = {}, env: Record<string, string> = { CLAUDE_PLUGIN_DATA: DATA, CLAUDE_PROJECT_DIR: PROJECT }) {
   const clock = mock.clock(on, { now: Date.UTC(2026, 11, 3, 9, 30) })
-  const fs: Fs = { writes: [], removed: [], files: { ...files }, isWriteRefused: false, settle: () => clock.settle() }
+  const fs: Fs = { writes: [], removed: [], files: { ...files }, isWriteRefused: false, settle: () => clock.settle(), advance: (ms) => clock.advance(ms) }
   on('process.hookEnv', () => ({ value: env }))
   on('session.root', () => ({ value: '/elsewhere' }))
   on('vcs.detect', (_, e) => ({
@@ -205,6 +203,54 @@ test('with no data folder nothing is written', async ($, on) => {
   await $.prompt.submit({ text: 'Hello', wait: false, origin: composer })
   expect(await $.turn.complete(turnEnd())).toEqual({ text: 'Done.' })
   expect(fs.writes).toEqual([])
+})
+
+test('a prompt is scrubbed before it is cut and stored', async ($, on) => {
+  const fs = engine(on)
+  const stored: string[] = []
+  on('state.set', (_, e, next) => {
+    if (e.plugin === 'workbench-memory') stored.push(JSON.stringify(e.value))
+    return next(e)
+  })
+  // A key that starts early and ends past the 1,000-character store cut, and
+  // an sk- value straddling that cut.
+  await $.prompt.submit({ text: `Use this:\n${LONG_KEY}\n${'p'.repeat(1000)}`, wait: false, origin: composer })
+  await $.prompt.submit({ text: `${'q'.repeat(990)}${OPENAI}`, wait: false, origin: composer })
+  await $.prompt.submit({ text: `Use this:\n${LONG_KEY}`, wait: false, origin: composer })
+  await $.turn.complete(turnEnd())
+  expect(stored.length > 0).toBe(true)
+  for (const value of stored) {
+    expect(value).not.toContain('QUJD')
+    expect(value).not.toContain('sk-')
+  }
+  const note = fs.writes.at(-1)?.text ?? ''
+  expect(note).toContain('Use this: [redacted]')
+  expect(note).not.toContain('QUJD')
+})
+
+test('latest.md is rewritten only when its content changes, so a newer summary stays newest (Ruling W)', async ($, on) => {
+  const fs = engine(on)
+  on('model.complete', () => ({ value: answered('## Last prompt\nShip it.') }))
+  on('session.compact', (_, e) => ({ messages: e.messages }))
+
+  await $.prompt.submit({ text: 'Write the notes.', wait: false, origin: composer })
+  await $.turn.complete(turnEnd())
+  expect(fs.writes.map((w) => w.path)).toEqual([`${DIR}/latest.md`])
+
+  // A summary, then turns that saw nothing new: latest.md is left alone,
+  // even as the clock (and so its Updated line) moves on.
+  await $.session.compact({ trigger: 'manual', messages })
+  await fs.settle()
+  await fs.advance(60_000)
+  await $.turn.complete(turnEnd())
+  await $.turn.complete(turnEnd())
+  expect(fs.writes.map((w) => w.path)).toEqual([`${DIR}/latest.md`, `${DIR}/2026-12-03T09-30-00Z.md`])
+
+  // New work: rewritten.
+  await $.tool.call({ tool: 'Edit', file_path: `${PROJECT}/src/new.ts`, old_string: 'a', new_string: 'b' })
+  await $.turn.complete(turnEnd())
+  expect(fs.writes.map((w) => w.path)).toEqual([`${DIR}/latest.md`, `${DIR}/2026-12-03T09-30-00Z.md`, `${DIR}/latest.md`])
+  expect(fs.writes.at(-1)?.text).toContain('src/new.ts')
 })
 
 const messages: SessionMessage[] = [
