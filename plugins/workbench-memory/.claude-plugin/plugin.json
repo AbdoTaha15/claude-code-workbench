@@ -3,5 +3,6 @@
   "version": "0.1.0",
   "description": "Workbench memory: short handoff notes between sessions.",
   "license": "MIT",
-  "engines": { "claude-code": ">=2.1.334" }
+  "engines": { "claude-code": ">=2.1.334" },
+  "types": "./types/index.d.ts"
 }

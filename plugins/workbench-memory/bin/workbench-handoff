@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+// workbench-handoff --data <plugin data dir> --project <project dir> < note
+//
+// Writes the note on stdin as a handoff summary where the memory mod writes
+// its own and the SessionStart hook reads them:
+// <data>/handoff/<slug>/<ISO-timestamp>.md, scrubbed, at most 1,200
+// characters; keeps the newest 10 summaries. Prints the file's path.
+// It exits 0 either way; when it cannot write, stdout stays empty and the
+// reason goes to stderr.
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { capNote, handoffDir, scrub, summariesToPrune, summaryName } from '../lib/handoff.mjs'
+
+function flag(name) {
+  const at = process.argv.indexOf(name)
+  const value = at < 0 ? undefined : process.argv[at + 1]
+  return value && !value.startsWith('--') ? value : undefined
+}
+
+function main() {
+  const data = flag('--data')
+  const project = flag('--project')
+  if (!data || !project) return fail('usage: workbench-handoff --data <dir> --project <dir> < note')
+  const note = capNote(scrub(readFileSync(0, 'utf8').trim()))
+  if (!note) return fail('empty note: nothing written')
+  const dir = handoffDir(data, project)
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, summaryName(Date.now()))
+  writeFileSync(file, note)
+  for (const name of summariesToPrune(readdirSync(dir))) {
+    try {
+      rmSync(join(dir, name))
+    } catch {}
+  }
+  process.stdout.write(`${file}\n`)
+}
+
+function fail(reason) {
+  process.stderr.write(`workbench-handoff: ${reason}\n`)
+}
+
+try {
+  main()
+} catch (err) {
+  fail(err?.code ?? err?.message ?? 'error')
+}
+process.exitCode = 0
