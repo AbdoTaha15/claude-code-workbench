@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { AgentInfo, On, SessionUsage } from 'claude-code'
+import type { AgentInfo, AgentSpawnInput, On, SessionUsage } from 'claude-code'
 
 import type { AgentVM, HqUsage, Task } from '../types'
 import { agentTree, applyTaskCall, groupPhases, sparkline, spendByModel } from './model'
@@ -104,9 +104,9 @@ test('TodoWrite maps todos to tasks in phase Tasks', () => {
   })
   expect(tasks).toEqual([
     kept,
-    { id: 'todo-1', subject: 'Write tests', activeForm: 'Writing tests', status: 'completed', phase: 'Tasks', endedAt: 100 },
-    { id: 'todo-2', subject: 'Implement', activeForm: 'Implementing', status: 'in_progress', phase: 'Tasks', startedAt: 100 },
-    { id: 'todo-3', subject: 'Ship', activeForm: 'Shipping', status: 'pending', phase: 'Tasks' },
+    { id: 'todo-main-1', subject: 'Write tests', activeForm: 'Writing tests', status: 'completed', phase: 'Tasks', endedAt: 100 },
+    { id: 'todo-main-2', subject: 'Implement', activeForm: 'Implementing', status: 'in_progress', phase: 'Tasks', startedAt: 100 },
+    { id: 'todo-main-3', subject: 'Ship', activeForm: 'Shipping', status: 'pending', phase: 'Tasks' },
   ])
 
   // The next write replaces the todos; a todo keeps its times by its text.
@@ -121,14 +121,42 @@ test('TodoWrite maps todos to tasks in phase Tasks', () => {
         { content: 'Ship', status: 'in_progress', activeForm: 'Shipping' },
       ],
     },
-    agentId: 'agent-2',
     now: 300,
   })
   expect(tasks).toEqual([
     kept,
-    { id: 'todo-1', subject: 'Implement', activeForm: 'Implementing', status: 'completed', phase: 'Tasks', agentId: 'agent-2', startedAt: 100, endedAt: 300 },
-    { id: 'todo-2', subject: 'Ship', activeForm: 'Shipping', status: 'in_progress', phase: 'Tasks', agentId: 'agent-2', startedAt: 300 },
+    { id: 'todo-main-1', subject: 'Implement', activeForm: 'Implementing', status: 'completed', phase: 'Tasks', startedAt: 100, endedAt: 300 },
+    { id: 'todo-main-2', subject: 'Ship', activeForm: 'Shipping', status: 'in_progress', phase: 'Tasks', startedAt: 300 },
   ])
+})
+
+test('TodoWrite keeps one todo list per loop', () => {
+  const todos = (...names: string[]) => ({ todos: names.map((content) => ({ content, status: 'pending', activeForm: content })) })
+  let tasks = applyTaskCall([], { tool: 'TodoWrite', input: todos('Plan', 'Build'), now: 1 })
+  tasks = applyTaskCall(tasks, { tool: 'TodoWrite', input: todos('Search', 'Report'), agentId: 'agent-7', now: 2 })
+  expect(tasks.map((t) => `${t.id}:${t.subject}:${t.agentId ?? 'main'}`)).toEqual([
+    'todo-main-1:Plan:main',
+    'todo-main-2:Build:main',
+    'todo-agent-7-1:Search:agent-7',
+    'todo-agent-7-2:Report:agent-7',
+  ])
+
+  // Each loop's next write replaces its own list alone.
+  tasks = applyTaskCall(tasks, {
+    tool: 'TodoWrite',
+    input: { todos: [{ content: 'Plan', status: 'in_progress', activeForm: 'Planning' }] },
+    now: 3,
+  })
+  tasks = applyTaskCall(tasks, { tool: 'TodoWrite', input: todos('Report'), agentId: 'agent-7', now: 4 })
+  expect(tasks.map((t) => `${t.id}:${t.subject}:${t.status}`)).toEqual([
+    'todo-main-1:Plan:in_progress',
+    'todo-agent-7-1:Report:pending',
+  ])
+  // A subagent writing the same text as main never takes main's task over.
+  tasks = applyTaskCall(tasks, { tool: 'TodoWrite', input: todos('Plan'), agentId: 'agent-8', now: 5 })
+  expect(tasks.find((t) => t.id === 'todo-main-1')).toMatchObject({ status: 'in_progress', startedAt: 3 })
+  expect(tasks.find((t) => t.id === 'todo-agent-8-1')).toMatchObject({ status: 'pending', agentId: 'agent-8' })
+  expect(tasks.find((t) => t.id === 'todo-agent-8-1')?.startedAt).toBe(undefined)
 })
 
 const task = (id: string, phase: string, status: Task['status']): Task => ({ id, subject: `Task ${id}`, status, phase })
@@ -341,61 +369,123 @@ function poller(on: On, agents: { list: AgentInfo[] | Error }) {
 
 const ids = (w: Write | undefined) => (w?.value as AgentVM[] | undefined)?.map((a) => `${a.id}:${a.status}:${a.elapsedMs}`)
 
-test('the poll writes agents and usage while an agent runs, then goes idle', async ($, on) => {
-  const state = writes(on)
-  const agents: { list: AgentInfo[] | Error } = { list: [agent('a', { startTime: 99_000 })] }
-  const { clock, lists } = poller(on, agents)
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect(lists()).toBe(0)
-
-  await clock.advance(5_000)
-  expect(lists()).toBe(1)
-  expect(ids(state.last('agents'))).toEqual(['a:running:6000'])
-  const usage: HqUsage = { costUsd: 5.02, fiveHourPct: 34, weekPct: 12.5, model: 'claude-opus', ctxPct: 25 }
-  expect(state.last('usage')?.value).toEqual(usage)
-
-  // The agent finished: one more write shows it done, then the poll only looks.
-  agents.list = [agent('a', { status: 'completed', startTime: 99_000 })]
-  await clock.advance(5_000)
-  expect(ids(state.last('agents'))).toEqual(['a:completed:11000'])
-  expect(state.of('agents')).toHaveLength(2)
-
-  await clock.advance(5_000)
-  await clock.advance(5_000)
-  expect(lists()).toBe(4)
-  expect(state.of('agents')).toHaveLength(2)
-  expect(state.of('usage')).toHaveLength(2)
-
-  // A new agent wakes it.
-  agents.list = [agent('b', { startTime: 119_000 }), ...agents.list]
-  await clock.advance(5_000)
-  expect(ids(state.last('agents'))).toEqual(['b:running:6000', 'a:completed:26000'])
+// What an Agent tool call raises, whole, and the engine beneath that answers it.
+const spawn = (): AgentSpawnInput => ({
+  tool_use_id: 'toolu_1',
+  prompt: 'Find the config loader.',
+  description: 'Find config loader',
+  subagentType: 'Explore',
+  provider: { plugin: 'engine', tier: 'core' },
+  parentModel: 'parent-model',
+  background: false,
+  fork: false,
 })
+const start = { cwd: '/', surface: 'terminal', isInteractive: true } as const
+const USAGE: HqUsage = { costUsd: 5.02, fiveHourPct: 34, weekPct: 12.5, model: 'claude-opus', ctxPct: 25 }
 
-test('with no agent the poll writes once, then only looks', async ($, on) => {
+test('with no agent running nothing polls', async ($, on) => {
   const state = writes(on)
   const { clock, lists } = poller(on, { list: [] })
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.session.start(start)
+  // One look at session.start, for agents a resumed session already runs.
+  expect(lists()).toBe(1)
   await clock.advance(5_000)
+  await clock.advance(5_000)
+  await clock.advance(5_000)
+  expect(lists()).toBe(1)
+  expect(state.of('agents')).toHaveLength(0)
+  // The usage tiles get one reading at start; session.measure keeps them fresh.
+  expect(state.of('usage').map((w) => w.value)).toEqual([USAGE])
+})
+
+test('a spawn starts the poll and it stops once the agents finish', async ($, on) => {
+  const state = writes(on)
+  const agents: { list: AgentInfo[] | Error } = { list: [] }
+  const { clock, lists } = poller(on, agents)
+  on('agent.spawn', (_, e) => ({ model: e.model ?? e.parentModel, agentId: 'a' }))
+  await $.session.start(start)
+  await clock.advance(10_000)
+  expect(lists()).toBe(1)
+
+  agents.list = [agent('a', { startTime: 109_000 })]
+  const spawned = await $.agent.spawn(spawn())
+  expect(spawned).toEqual({ model: 'parent-model', agentId: 'a' })
+  // A second spawn while the poll runs starts no second timer.
+  await $.agent.spawn(spawn())
+  await clock.advance(5_000)
+  expect(lists()).toBe(2)
+  expect(ids(state.last('agents'))).toEqual(['a:running:6000'])
+  expect(state.last('usage')?.value).toEqual(USAGE)
+
+  // The agent finished: one last write shows it done, and the timer stops.
+  agents.list = [agent('a', { status: 'completed', startTime: 109_000 })]
+  await clock.advance(5_000)
+  expect(lists()).toBe(3)
+  expect(ids(state.last('agents'))).toEqual(['a:completed:11000'])
   await clock.advance(5_000)
   await clock.advance(5_000)
   expect(lists()).toBe(3)
-  expect(state.of('agents').map((w) => w.value)).toEqual([[]])
-  expect(state.of('usage')).toHaveLength(1)
+  expect(state.of('agents')).toHaveLength(2)
+})
+
+test('SendMessage to an agent starts the poll again', async ($, on) => {
+  const state = writes(on)
+  const agents: { list: AgentInfo[] | Error } = { list: [] }
+  const { clock, lists } = poller(on, agents)
+  const answered = { result: { success: true }, text: 'Message sent.' }
+  on('tool.call', () => answered)
+  await $.session.start(start)
+  await clock.advance(5_000)
+  expect(lists()).toBe(1)
+
+  agents.list = [agent('a', { status: 'running', startTime: 100_000 })]
+  const ran = await $.tool.call({ tool: 'SendMessage', to: 'a', message: 'Carry on with the tests.' })
+  expect(ran).toEqual(answered)
+  await clock.advance(5_000)
+  expect(lists()).toBe(2)
+  expect(ids(state.last('agents'))).toEqual(['a:running:10000'])
+})
+
+test('an agent already running at session.start is polled', async ($, on) => {
+  const state = writes(on)
+  const { clock, lists } = poller(on, { list: [agent('a', { startTime: 90_000 })] })
+  await $.session.start(start)
+  await clock.advance(5_000)
+  expect(lists()).toBe(2)
+  expect(ids(state.last('agents'))).toEqual(['a:running:15000'])
+})
+
+test('session.measure writes usage with no agent running', async ($, on) => {
+  const state = writes(on)
+  const { lists } = poller(on, { list: [] })
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  const measured = await $.session.measure({
+    context: { window: 200_000, tokens: 100_000, percent: 50 },
+    rateLimits: [{ kind: 'five_hour', percentUsed: 40 }],
+    cost: { usd: 7.5 },
+    changed: ['context', 'cost'],
+  })
+  expect(measured).toEqual({ changed: ['context', 'cost'] })
+  const usage: HqUsage = { costUsd: 7.5, fiveHourPct: 40, model: 'claude-opus', ctxPct: 50 }
+  expect(state.of('usage').map((w) => w.value)).toEqual([usage])
+  expect(lists()).toBe(0)
 })
 
 test('a failing poll skips the tick and keeps polling', async ($, on) => {
   const state = writes(on)
-  const agents: { list: AgentInfo[] | Error } = { list: new Error('agents unavailable') }
+  const agents: { list: AgentInfo[] | Error } = { list: [] }
   const { clock, lists } = poller(on, agents)
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  on('agent.spawn', (_, e) => ({ model: e.model ?? e.parentModel, agentId: 'a' }))
+  await $.session.start(start)
+  agents.list = new Error('agents unavailable')
+  await $.agent.spawn(spawn())
 
   await clock.advance(5_000)
-  expect(lists()).toBe(1)
+  expect(lists()).toBe(2)
   expect(state.of('agents')).toHaveLength(0)
 
   agents.list = [agent('a')]
   await clock.advance(5_000)
-  expect(lists()).toBe(2)
+  expect(lists()).toBe(3)
   expect(state.last('agents')?.value).toMatchObject([{ id: 'a' }])
 })

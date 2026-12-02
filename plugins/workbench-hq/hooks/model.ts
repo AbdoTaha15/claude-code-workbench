@@ -89,29 +89,29 @@ function updateTask(tasks: Task[], call: TaskCall, input: Obj): Task[] {
   return at < 0 ? [...tasks, task] : tasks.map((t, i) => (i === at ? task : t))
 }
 
-const TODO = /^todo-\d+$/
-
-// TodoWrite sends the whole list each time: it replaces the todos (ids
-// `todo-<n>`) and keeps any task the Task tools made. A todo keeps its times by
-// its text.
+// TodoWrite sends a loop's whole list each time, and Claude Code keeps one
+// list per loop (the main loop's, each subagent's). A write replaces that
+// loop's todos alone (ids `todo-<agentId|main>-<n>`) and keeps every other
+// loop's and any task the Task tools made. A todo keeps its times by its text.
 function todoWrite(tasks: Task[], call: TaskCall, input: Obj): Task[] {
   const list = isObj(call.result) && Array.isArray(call.result.newTodos) ? call.result.newTodos : input.todos
   if (!Array.isArray(list)) return tasks
-  const before = new Map(tasks.filter((t) => TODO.test(t.id)).map((t) => [t.subject, t]))
+  const prefix = `todo-${call.agentId ?? 'main'}-`
+  const isOwn = (t: Task) => t.id.startsWith('todo-') && t.agentId === call.agentId
+  const before = new Map(tasks.filter(isOwn).map((t) => [t.subject, t]))
   const todos = list.filter(isObj).flatMap((todo, i): Task[] => {
     const subject = text(todo.content)
     if (!subject) return []
     const prior = before.get(subject)
-    const task: Task = { id: `todo-${i + 1}`, subject, status: prior?.status ?? 'pending', phase: DEFAULT_PHASE }
+    const task: Task = { id: `${prefix}${i + 1}`, subject, status: prior?.status ?? 'pending', phase: DEFAULT_PHASE }
     const activeForm = text(todo.activeForm)
     if (activeForm) task.activeForm = activeForm
-    const agentId = call.agentId ?? prior?.agentId
-    if (agentId) task.agentId = agentId
+    if (call.agentId) task.agentId = call.agentId
     if (prior?.startedAt !== undefined) task.startedAt = prior.startedAt
     if (prior?.endedAt !== undefined) task.endedAt = prior.endedAt
     return [withStatus(task, isStatus(todo.status) ? todo.status : 'pending', call.now)]
   })
-  return [...tasks.filter((t) => !TODO.test(t.id)), ...todos]
+  return [...tasks.filter((t) => !isOwn(t)), ...todos]
 }
 
 /**
