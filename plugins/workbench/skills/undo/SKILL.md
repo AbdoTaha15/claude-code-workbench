@@ -12,5 +12,5 @@ Reverts the file changes that `/workbench:setup` recorded in its ledger. It does
    - If it reports a problem with the ledger on stderr ("nothing reverted"), show that message and stop; do not edit the ledger by hand.
 2. Show the user the list in plain words and ask yes or no with AskUserQuestion.
 3. On yes, run `workbench-undo --apply`. Report what was reverted.
-4. If some entries are listed under `skipped`, say why (for example a file was edited after setup, or a settings file is no longer valid JSON). Those files were left as they are and stay in the ledger; tell the user which files to check by hand, and that running undo again after they fix it will retry.
+4. If some entries are listed under `skipped`, say why (for example a file was edited after setup, a setting such as `statusLine` was changed after setup ("changed since setup"), or a settings file is no longer valid JSON). Those files were left as they are and stay in the ledger; tell the user which files to check by hand, and that running undo again after they fix it will retry.
 5. Mention that empty folders setup created (for example `.claude/memory/<area>/`) may remain and can be deleted by hand.

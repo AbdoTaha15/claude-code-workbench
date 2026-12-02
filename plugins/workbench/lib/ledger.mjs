@@ -112,10 +112,16 @@ export async function recordAndWriteJson(home, { step, file, pointer, value, mod
   await atomicWrite(file, serializeSettings(parsed.doc, parsed), undefined);
 }
 
-/** Record the previous content (or absence) of `file`, then write `content`. */
+/**
+ * Record the previous content (or absence) of `file`, then write `content`. A file that already holds exactly
+ * `content` (and is executable when asked) is left alone and not recorded: undo must not "restore" it.
+ */
 export async function recordAndWriteFile(home, { step, file, content, executable = false }) {
   file = path.resolve(file);
   const raw = await readIfExists(file);
+  if (raw !== null && raw.equals(Buffer.from(content))) {
+    if (!executable || (await fs.stat(file)).mode & 0o100) return;
+  }
   const entry = { kind: 'file', step, file, existed: raw !== null, sha256: sha256(Buffer.from(content)) };
   let mode;
   if (raw !== null) {
@@ -192,8 +198,9 @@ export async function undoAll(home, { apply }) {
     const inside = (f) => !path.relative(dir, f).startsWith('..');
     try {
       if (reverted.some((e) => e.kind === 'file' && e.existed && inside(e.file))) {
-        // a file that existed before setup was put back inside our folder: keep it
+        // a file that existed before setup was put back inside our folder: keep it, remove only what is ours
         await fs.rm(ledgerPath(home), { force: true });
+        await fs.rm(path.join(dir, 'hq-root'), { force: true });
         await fs.rmdir(dir).catch(() => {});
       } else {
         await fs.rm(dir, { recursive: true, force: true });

@@ -44,8 +44,8 @@ The plugin declares one network host, `code.claude.com`, for `workbench-docs`.
 Every step shows what it will write and asks yes or no. The first yes creates `~/.claude/workbench/`. Setup is idempotent.
 
 1. `lsp`: detects languages in the current folder and suggests the matching official language-server plugin from `claude-plugins-official` (`claude plugin install <x>-lsp@claude-plugins-official`) when its binary is on PATH; otherwise it names the binary to install. No custom language-server entries and none for Dart: Dart code intelligence comes from CodeGraph and Graphify.
-2. `statusline`: copies the status-line shim to `~/.claude/workbench/statusline.sh` and sets `statusLine` in `~/.claude/settings.json`. If a `statusLine` already exists it is shown and replaced only if you say so. Needs `workbench-hq`.
-3. `deny-rules`: appends permission deny rules to `~/.claude/settings.json`: `Read(**/.env)`, `Read(**/*.pem)`, `Edit(**/.env)`, `git reset --hard`, `git clean -f`, `git checkout -- .` and `git push --force` (as Bash prefix rules; they match command prefixes, so a flag placed elsewhere is not caught). Existing rules are kept.
+2. `statusline`: copies the status-line shim to `~/.claude/workbench/statusline.sh` and sets `statusLine` in `~/.claude/settings.json`. If a `statusLine` already exists it is shown and replaced only if you say so. Needs `workbench-hq`, which it finds in Claude Code's list of installed plugins (`--hq-root <dir>` overrides). The line appears from the next session.
+3. `deny-rules`: appends permission deny rules to `~/.claude/settings.json`: `Read(**/.env)`, `Read(**/*.pem)`, `Edit(**/.env)`, `git reset --hard`, `git clean` with `-f` in any flag group, `git checkout -- .`, and `git push` with `--force` or `-f` before or after the remote. Bash rules match the command as written, so the same command written another way (`git -C . push --force`, or wrapped in `sh -c`) is not caught: they are a safety net, not a sandbox. Existing rules are kept.
 4. Routing overrides: shows the current models and points at the plugin's configure screen. Setup does not edit these itself.
 5. `intel`: prints the install commands for CodeGraph and Graphify and for `workbench-intel`; it runs a command only after you agree and never runs `codegraph init` or builds a graph. Binary installs are listed only for binaries not already on PATH. If CodeGraph's own installer already registered a server, setup notes it and skips only the CodeGraph binary install; `workbench-intel` still adds its own `codegraph` server, so remove one of the two (see the workbench-intel README).
 6. `memory-scaffold` (only when you ask, inside a git repo, with `--areas a,b`): creates `.claude/memory/<area>/MEMORY.md` and a path-scoped `.claude/rules/memory-<area>.md` reminder per area. Existing files are never overwritten.
@@ -54,7 +54,7 @@ Every write goes into `~/.claude/workbench/ledger.json` (file, key, previous val
 
 ## `/workbench:undo`
 
-Shows the recorded changes newest first, asks, and with your yes restores the settings keys and deletes the files setup created, then removes `~/.claude/workbench/`. A file you edited after setup is left alone and reported as skipped. `settings.json` comes back semantically identical to how it was before setup. Run it before uninstalling the plugins; uninstalling without it leaves only inert, visible leftovers.
+Shows the recorded changes newest first, asks, and with your yes restores the settings keys and deletes the files setup created, then removes `~/.claude/workbench/`. A file you edited after setup, or a setting such as `statusLine` you changed after setup, is left alone and reported as skipped. `settings.json` comes back semantically identical to how it was before setup. Run it before uninstalling the plugins; uninstalling without it leaves only inert, visible leftovers.
 
 ## `/workbench:doctor`
 

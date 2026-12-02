@@ -348,3 +348,56 @@ test('the CLI prints the result and a warning when cleanup fails after reverts',
   assert.doesNotMatch(run.stderr, /nothing reverted/);
   assert.equal(fs.existsSync(g), false);
 });
+
+test('undo leaves a set value the user changed after setup and reports "changed since setup"', async () => {
+  const h = home();
+  const f = seed(h, original());
+  const ours = { type: 'command', command: 'wb' };
+  await recordAndWriteJson(h, { step: 'statusline', file: f, pointer: '/statusLine', value: ours, mode: 'set' });
+  const ledger = readJson(path.join(workbenchDir(h), 'ledger.json'));
+  assert.deepEqual(ledger.entries[0].value, ours, 'the written value is recorded');
+  const cur = readJson(f);
+  cur.statusLine = { type: 'command', command: 'users-own-line' };
+  fs.writeFileSync(f, JSON.stringify(cur, null, 2) + '\n');
+  const r = await undoAll(h, { apply: true });
+  assert.equal(r.reverted.length, 0);
+  assert.equal(r.skipped.length, 1);
+  assert.equal(r.skipped[0].reason, 'changed since setup');
+  assert.deepEqual(readJson(f).statusLine, { type: 'command', command: 'users-own-line' });
+});
+
+test('undo treats a set key the user removed after setup as already reverted', async () => {
+  const h = home();
+  const f = seed(h, original());
+  await recordAndWriteJson(h, { step: 'statusline', file: f, pointer: '/statusLine', value: { type: 'command', command: 'wb' }, mode: 'set' });
+  const cur = readJson(f);
+  delete cur.statusLine;
+  fs.writeFileSync(f, JSON.stringify(cur, null, 2) + '\n');
+  const r = await undoAll(h, { apply: true });
+  assert.equal(r.reverted.length, 1);
+  assert.equal(r.skipped.length, 0);
+  assert.equal('statusLine' in readJson(f), false, 'the previous value is not put back over the user removal');
+  assert.equal(fs.existsSync(workbenchDir(h)), false);
+});
+
+test('writing a file with the content it already has records nothing', async () => {
+  const h = home();
+  const g = path.join(workbenchDir(h), 'statusline.sh');
+  await recordAndWriteFile(h, { step: 'statusline', file: g, content: '#!/bin/sh\n', executable: true });
+  await recordAndWriteFile(h, { step: 'statusline', file: g, content: '#!/bin/sh\n', executable: true });
+  assert.equal(readJson(path.join(workbenchDir(h), 'ledger.json')).entries.length, 1);
+});
+
+test('undo removes hq-root when it clears the workbench folder, even when it keeps a restored file', async () => {
+  const h = home();
+  const dir = workbenchDir(h);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'hq-root'), '/somewhere/workbench-hq\n');
+  fs.writeFileSync(path.join(dir, 'statusline.sh'), 'old shim\n');
+  await recordAndWriteFile(h, { step: 'statusline', file: path.join(dir, 'statusline.sh'), content: 'new shim\n', executable: true });
+  const r = await undoAll(h, { apply: true });
+  assert.equal(r.skipped.length, 0);
+  assert.equal(fs.readFileSync(path.join(dir, 'statusline.sh'), 'utf8'), 'old shim\n');
+  assert.equal(fs.existsSync(path.join(dir, 'hq-root')), false);
+  assert.equal(fs.existsSync(path.join(dir, 'ledger.json')), false);
+});

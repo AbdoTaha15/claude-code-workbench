@@ -107,8 +107,8 @@ export function applyChange(doc, { pointer, value, mode }) {
     const v = structuredClone(value);
     if (cur.found && isDeepStrictEqual(cur.value, v)) return null;
     const previous = cur.found ? structuredClone(cur.value) : null;
-    const createdDepth = setAt(doc, segs, v);
-    return { existed: cur.found, previous, createdDepth };
+    const createdDepth = setAt(doc, segs, structuredClone(v));
+    return { existed: cur.found, previous, value: v, createdDepth };
   }
   if (mode === 'append-unique') {
     if (cur.found && !Array.isArray(cur.value)) throw new SettingsError(`${pointer} exists and is not an array`);
@@ -127,10 +127,19 @@ export function applyChange(doc, { pointer, value, mode }) {
   throw new SettingsError(`unknown mode: ${mode}`);
 }
 
-/** Undo a recorded change on `doc` in place; touches only the pointer the entry names. */
+/**
+ * Undo a recorded change on `doc` in place; touches only the pointer the entry names.
+ * A `set` is undone only while the key still holds the value setup wrote: a key the user removed counts as already
+ * reverted, and a key the user changed throws "changed since setup" so their value stays.
+ */
 export function revertChange(doc, entry) {
   const segs = parsePointer(entry.pointer);
   if (entry.mode === 'set') {
+    if ('value' in entry) {
+      const cur = getAt(doc, segs);
+      if (!cur.found) return;
+      if (!isDeepStrictEqual(cur.value, entry.value)) throw new SettingsError('changed since setup');
+    }
     if (entry.existed) setAt(doc, segs, structuredClone(entry.previous));
     else removeAt(doc, segs, entry.createdDepth);
     return;

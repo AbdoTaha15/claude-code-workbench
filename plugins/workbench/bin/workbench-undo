@@ -13,7 +13,7 @@ function describe(e) {
     out.pointer = e.pointer;
     out.mode = e.mode;
     if (e.mode === 'append-unique') out.action = `remove ${e.added.length} added value(s)`;
-    else out.action = e.existed ? 'restore the previous value' : 'remove the key';
+    else out.action = `${e.existed ? 'restore the previous value' : 'remove the key'} unless it was changed since setup`;
     if (!e.fileExisted) out.action += '; delete the file if it ends up empty';
   } else {
     out.action = e.existed ? 'restore the previous content' : 'delete the file';

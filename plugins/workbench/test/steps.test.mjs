@@ -105,6 +105,60 @@ test('statusline plan shows an existing statusLine and applying replaces it via 
   assert.ok(!fs.existsSync(sh));
 });
 
+test('statusline twice, then undo: the workbench folder is gone', () => {
+  const home = tmp('wbhome-');
+  const hq = hqRoot();
+  run(home, ['statusline', '--hq-root', hq, '--apply']);
+  put(path.join(home, '.claude', 'workbench', 'hq-root'), hq + '\n'); // what workbench-hq writes at SessionStart
+  run(home, ['statusline', '--hq-root', hq, '--apply']);
+  const ledger = readJson(path.join(home, '.claude', 'workbench', 'ledger.json'));
+  assert.equal(ledger.entries.length, 2, 'the second identical run records nothing');
+  const undo = spawnSync(process.execPath, [UNDO, '--apply'], { encoding: 'utf8', env: { ...process.env, WORKBENCH_HOME: home } });
+  assert.equal(undo.status, 0);
+  assert.equal(fs.existsSync(path.join(home, '.claude', 'workbench')), false);
+  assert.equal(fs.existsSync(settingsOf(home)), false);
+});
+
+/** A fixture installed_plugins.json in the shape Claude Code writes (version 2, plugin@marketplace -> installs). */
+function installed(home, entries) {
+  put(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: entries }, null, 2));
+}
+
+test('statusline finds workbench-hq through installed_plugins.json and says the line starts next session', () => {
+  const home = tmp('wbhome-');
+  const hq = hqRoot();
+  const projectCopy = tmp('wbhq-project-');
+  installed(home, {
+    'workbench@workbench': [{ scope: 'user', installPath: tmp('wbcore-'), version: '0.1.0' }],
+    'workbench-hq@workbench': [
+      { scope: 'project', projectPath: tmp('wbp-'), installPath: projectCopy, version: '0.1.0' },
+      { scope: 'user', installPath: hq, version: '0.1.0' },
+    ],
+  });
+  const { out } = run(home, ['statusline']);
+  assert.equal(out.writes.length, 2);
+  assert.ok(out.notes.some((n) => /next session/.test(n)), JSON.stringify(out.notes));
+  run(home, ['statusline', '--apply']);
+  assert.equal(fs.readFileSync(path.join(home, '.claude', 'workbench', 'statusline.sh'), 'utf8'), '#!/bin/sh\necho fixture\n');
+});
+
+test('statusline: --hq-root overrides installed_plugins.json', () => {
+  const home = tmp('wbhome-');
+  const other = tmp('wbhq-');
+  put(path.join(other, 'assets', 'statusline.sh'), '#!/bin/sh\necho other\n');
+  installed(home, { 'workbench-hq@workbench': [{ scope: 'user', installPath: hqRoot(), version: '0.1.0' }] });
+  run(home, ['statusline', '--hq-root', other, '--apply']);
+  assert.equal(fs.readFileSync(path.join(home, '.claude', 'workbench', 'statusline.sh'), 'utf8'), '#!/bin/sh\necho other\n');
+});
+
+test('statusline ignores an installed_plugins.json without workbench-hq, or with a missing install folder', () => {
+  const home = tmp('wbhome-');
+  installed(home, { 'workbench-hq@elsewhere': [{ scope: 'user', installPath: hqRoot() }], 'workbench-hq@workbench': [{ scope: 'user', installPath: path.join(home, 'gone') }] });
+  const { out } = run(home, ['statusline']);
+  assert.deepEqual(out.writes, []);
+  assert.ok(out.notes.some((n) => n.includes('install workbench-hq first')));
+});
+
 test('deny-rules apply keeps existing rules and is idempotent', () => {
   const home = tmp('wbhome-');
   put(settingsOf(home), JSON.stringify({ permissions: { allow: ['Bash(ls)'], deny: ['Read(**/secret)'] } }, null, 2) + '\n');
@@ -124,6 +178,15 @@ test('deny-rules apply keeps existing rules and is idempotent', () => {
   assert.equal(new Set(once.permissions.deny).size, once.permissions.deny.length);
   const ledger = readJson(path.join(home, '.claude', 'workbench', 'ledger.json'));
   assert.equal(ledger.entries.length, 1);
+});
+
+test('deny-rules also blocks force pushes with the flag after the remote, -f, and every git clean -f form', () => {
+  const home = tmp('wbhome-');
+  run(home, ['deny-rules', '--apply']);
+  const deny = readJson(settingsOf(home)).permissions.deny;
+  for (const r of ['Bash(git push -f *)', 'Bash(git push * --force*)', 'Bash(git push * -f*)', 'Bash(git clean -*f*)']) {
+    assert.ok(deny.includes(r), r);
+  }
 });
 
 test('intel skips CodeGraph already registered', () => {
