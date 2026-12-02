@@ -9,9 +9,9 @@ First release of the `workbench-suite` bundle and the plugins `workbench`, `work
 ### workbench
 
 - Always-on guidance (SessionStart hook, under 1,500 characters).
-- `delegate` skill and `workbench-docs`: fetches and caches current Claude Code docs for 24 hours, prints a stale copy or an "unavailable" line when offline.
-- Routing mod: sets a default model for built-in subagents when none is given; stands down for any explicit model or environment override. Configurable in `userConfig`.
-- `setup`, `undo` and `doctor` skills with a recorded ledger in `~/.claude/workbench/`.
+- `delegate` skill and `workbench-docs`: fetches current Claude Code docs and caches them for 24 hours in the plugin's data folder (`--cache-dir`, or `$CLAUDE_PLUGIN_DATA/docs`; nothing is cached without one). It prints a status line, the cached file's path and the page headings, or with `--grep` the matching lines, never more than 8,000 characters; offline it uses a stale copy or prints an "unavailable" line.
+- Routing mod: sets a default model for built-in subagents when none is given; stands down for any explicit model, a resumed agent, or an environment override. Configurable in `userConfig`.
+- `setup`, `undo` and `doctor` skills with a recorded ledger in `~/.claude/workbench/`. Undo leaves a setting the user changed after setup alone.
 - Declares the network host `code.claude.com`.
 
 ### workbench-hq
@@ -29,8 +29,13 @@ First release of the `workbench-suite` bundle and the plugins `workbench`, `work
 
 ### workbench-suite
 
-- Bundle that depends on `workbench`, `workbench-hq`, `workbench-memory`, `andrej-karpathy-skills` and `superpowers@claude-plugins-official`.
+- Bundle that depends on `workbench`, `workbench-hq`, `workbench-memory`, `andrej-karpathy-skills` (re-listed here, pinned to a reviewed commit) and `superpowers@claude-plugins-official`.
 
 ### Repository
 
 - CI runs the Node tests and the privacy scan; it runs the typecheck only when the Claude Code mod types are available (otherwise it prints "skipped"), and, where Claude Code can be installed, `claude plugin validate` and the mod tests. If Claude Code cannot be installed, CI prints a warning that plugins were not validated and mods were not tested.
+
+### Known gaps
+
+- `/workbench:doctor` does not yet report mod status (loaded, blocked by an org policy, unsupported surface).
+- Its context-size check counts CLAUDE.md files and unscoped rule files only, not SessionStart hook output or the active output style.

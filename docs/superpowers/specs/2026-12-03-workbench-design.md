@@ -120,7 +120,7 @@ All plugins declare `engines: {"claude-code": ">=2.1.334"}` until tested on olde
 
 One mod, one pane with two views, plus compact always-on pieces. Direction from the mockups (canvas "Agent Monitor + Phase Tracker — UI options"): **C1 band above the prompt + docked pane (A on Desktop/VS Code, B in the terminal) + C4 enriched agent rows.** BesidePrompt (C3) is not in v1.
 
-**Band (`AbovePrompt`)** — one row, collapsible: `Phase 3/5 Mockups ▓▓▓░░ 6/13 · now: <activeForm> · ● 2 running ✓ 1 · $5.02 · 5h 34%`. Pressing it, or `/workbench-hq:hq`, opens the pane. Hidden when there are no tasks and no subagents.
+**Band (`AbovePrompt`)** — one row, collapsible: `Phase 3/5 Mockups ▓▓▓░░ 6/13 · now: <activeForm> · ● 2 running ✓ 1 · $5.02 · 5h 34%`. Pressing it, or `/workbench-hq`, opens the pane. Hidden when there are no tasks and no subagents.
 
 **Pane (`$.ui.open`)** — tabs `Phases` and `Agents` (terminal: keys `1` agents, `2` phases, `3` both stacked).
 - *Phases*: tasks grouped by `metadata.phase`, phases in first-seen order; each phase shows done/total and a state (done, active, not started); tasks show their state (pending, in progress, completed), the agent running it when known, and elapsed time; the active task is highlighted. Tasks without a phase go under "Tasks". Phases collapse; done phases collapse by default.

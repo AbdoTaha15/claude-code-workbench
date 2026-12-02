@@ -24,7 +24,9 @@ test('lists the five local plugins by relative path', () => {
 test('lists karpathy skills from github', () => {
   const e = m.plugins.find((p) => p.name === 'andrej-karpathy-skills');
   assert.ok(e);
-  assert.deepEqual(e.source, { source: 'github', repo: 'forrestchang/andrej-karpathy-skills' });
+  assert.equal(e.source.source, 'github');
+  assert.equal(e.source.repo, 'forrestchang/andrej-karpathy-skills');
+  assert.match(e.source.sha, /^[0-9a-f]{40}$/, 'pinned to a full commit SHA');
 });
 
 test('bundle depends on core, hq, memory, karpathy and superpowers, not intel', () => {
