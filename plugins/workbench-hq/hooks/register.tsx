@@ -1,4 +1,4 @@
-import { atom, update } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register, SessionUsage, Timer } from 'claude-code'
 
 import type { HqUsage } from '../types'
@@ -47,7 +47,14 @@ let isRearmed = false
 // keep it: the poll and session.measure know nothing of it.
 const keepEffort = (next: HqUsage, prev: HqUsage): HqUsage =>
   prev.effort !== undefined && next.effort === undefined ? { ...next, effort: prev.effort } : next
-let mainEffort: string | undefined
+
+// Writes the main loop's effort when the stored value differs. The stored
+// value decides, not a copy here: /clear, /resume and /branch put usage back
+// to its default with no session.start, and the next step must write again.
+async function recordEffort($: EngineInterface, effort: string): Promise<void> {
+  if ((await read($, usageAtom)).effort === effort) return
+  await update($, usageAtom, (prev) => (prev.effort === effort ? prev : { ...prev, effort }))
+}
 
 async function tick($: EngineInterface): Promise<void> {
   if (isPolling) return
@@ -113,7 +120,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
-    // `/workbench-hq:hq`, which opens the pane; a refusal costs the command alone.
+    // `/workbench-hq`, which opens the pane; a refusal costs the command alone.
     await registerCommand($).catch(() => undefined)
     // One look, not a poll: agents a resumed session already runs, and a first
     // reading for the usage tiles.
@@ -137,14 +144,10 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   // The main row's effort: read from each main-loop model step, never changed.
-  // The write is not awaited, so the request is not held for it.
+  // Neither the read nor the write is awaited, so the request is not held.
   on('turn.step', async function* ($, e, next) {
-    if (e.agentId === undefined && e.effort !== undefined && String(e.effort) !== mainEffort) {
-      const effort = String(e.effort)
-      mainEffort = effort
-      void update($, usageAtom, (prev) => ({ ...prev, effort })).catch(() => {
-        mainEffort = undefined
-      })
+    if (e.agentId === undefined && e.effort !== undefined) {
+      void recordEffort($, String(e.effort)).catch(() => undefined)
     }
     return yield* next(e)
   }).catch(async function* ($, e, next) {

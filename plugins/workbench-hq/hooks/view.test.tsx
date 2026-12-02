@@ -327,11 +327,11 @@ test('Stop calls TaskStop with the agent id', async ($, on) => {
 
 // --- Command -----------------------------------------------------------------
 
-test('/workbench-hq:hq opens the pane', async ($, on) => {
+test('/workbench-hq opens the pane', async ($, on) => {
   const registered: unknown[] = []
   on('command.register', (_, e) => {
     registered.push(e)
-    return { value: { command: `workbench-hq:${e.name}` } }
+    return { value: { command: e.name } }
   })
   const opened: unknown[] = []
   on('ui.open', (_, e) => {
@@ -344,9 +344,9 @@ test('/workbench-hq:hq opens the pane', async ($, on) => {
   on('session.model', () => ({ value: 'claude-opus' }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect(registered).toMatchObject([{ name: 'hq' }])
+  expect(registered).toMatchObject([{ name: 'workbench-hq' }])
   const ran = await $.command.run({
-    command: 'hq',
+    command: 'workbench-hq',
     args: '',
     origin: { kind: 'composer' },
     presentation: { isFullscreen: true, columns: 120 },

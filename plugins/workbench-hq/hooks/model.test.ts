@@ -576,3 +576,50 @@ test('usage writes keep the effort turn.step recorded', async ($, on) => {
   })
   expect(state.last('usage')?.value).toEqual({ costUsd: 7.5, model: 'claude-opus', ctxPct: 50, effort: 'max' })
 })
+
+// /clear, /resume and /branch put every $.state value back to its default and
+// raise no session.start: the stored value, not a module copy, decides a write.
+test('turn.step writes the effort again after the state is reset', async ($, on) => {
+  const state = writes(on)
+  const clock = mock.clock(on, { now: 0 })
+  const reset = { isOn: false }
+  // After the reset, usage reads as its default (no effort), at the store's own version.
+  on('state.get', async (_, e, next) => {
+    const stored = await next(e)
+    if (!reset.isOn || e.plugin !== 'workbench-hq' || e.key !== 'usage' || stored.deny !== undefined) return stored
+    return { value: { value: { costUsd: 0 }, version: stored.value.version } }
+  })
+  on('turn.step', async function* () {
+    return STEP
+  })
+  const step = { turnId: 't1', index: 0, model: 'claude-opus', effort: 'high', messageCount: 1 } as const
+  const run = async () => {
+    for await (const _ of $.turn.step(step)) void _
+    await clock.settle()
+  }
+
+  await run()
+  expect(state.of('usage')).toHaveLength(1)
+
+  // The reset: usage reads as its default, with no effort.
+  reset.isOn = true
+  await run()
+  expect(state.of('usage')).toHaveLength(2)
+  expect(state.last('usage')?.value).toEqual({ costUsd: 0, effort: 'high' })
+})
+
+test('turn.step writes nothing when the stored effort already matches', async ($, on) => {
+  const state = writes(on)
+  const clock = mock.clock(on, { now: 0 })
+  on('state.get', (_, e, next) =>
+    e.plugin === 'workbench-hq' && e.key === 'usage' ? { value: { value: { costUsd: 1, effort: 'high' }, version: 3 } } : next(e),
+  )
+  on('turn.step', async function* (_, e) {
+    return { ...STEP, index: e.index }
+  })
+  for (const index of [0, 1]) {
+    for await (const _ of $.turn.step({ turnId: 't1', index, model: 'claude-opus', effort: 'high', messageCount: 1 })) void _
+  }
+  await clock.settle()
+  expect(state.of('usage')).toHaveLength(0)
+})

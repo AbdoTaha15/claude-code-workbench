@@ -212,13 +212,16 @@ function agentLine(a: AgentVM): string {
 
 const openPane = ($: EngineInterface) => $.ui.open({ id: PANE_ID, title: TITLE })
 
-/** `/workbench-hq:hq`, run from register.tsx's `session.start` (one per plugin). */
+/**
+ * `/workbench-hq`, run from register.tsx's `session.start` (one per plugin).
+ * A mod's command is not namespaced: its name is what the person types.
+ */
 export async function registerCommand($: EngineInterface): Promise<void> {
-  await $.command.register({ name: 'hq', description: 'Open the HQ pane: phases, tasks and agents' })
+  await $.command.register({ name: 'workbench-hq', description: 'Open the HQ pane: phases, tasks and agents' })
 }
 
 export const registerView: Register = (on) => {
-  on('command.run', { command: ['hq', 'workbench-hq:hq'] }, async ($) => {
+  on('command.run', { command: 'workbench-hq' }, async ($) => {
     const opened = await openPane($)
     return { text: opened.isPlaced ? 'HQ pane opened.' : 'The HQ pane cannot open here.' }
   }).catch(($, e, next) => next(e))
