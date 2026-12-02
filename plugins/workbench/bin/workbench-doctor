@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+// workbench-doctor [--text]: report problems in the Claude Code environment. Read-only: it never changes anything.
+import os from 'node:os';
+import { runDoctor } from '../lib/doctor.mjs';
+
+const home = process.env.WORKBENCH_HOME || os.homedir();
+const text = process.argv.includes('--text');
+
+try {
+  const r = await runDoctor(home, process.cwd());
+  if (!text) {
+    process.stdout.write(JSON.stringify(r, null, 2) + '\n');
+  } else {
+    const width = Math.max(...r.checks.map((c) => c.id.length));
+    const lines = [];
+    for (const c of r.checks) {
+      lines.push(`${c.status.padEnd(5)} ${c.id.padEnd(width)}  ${c.message}`);
+      if (c.fix) lines.push(`${' '.repeat(6 + width)}  fix: ${c.fix}`);
+    }
+    const warns = r.checks.filter((c) => c.status === 'warn').length;
+    lines.push('', warns ? `${warns} warning(s). Doctor changed nothing.` : 'No warnings. Doctor changed nothing.');
+    process.stdout.write(lines.join('\n') + '\n');
+  }
+} catch (e) {
+  process.stderr.write(`workbench-doctor: could not run. ${e.message}\n`);
+}
+process.exit(0);

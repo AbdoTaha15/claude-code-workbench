@@ -7,7 +7,7 @@ const SKIP = new Set(['node_modules', '.git', '.venv', 'venv', 'build', 'dist', 
 const MAX_FILES = 5000;
 const MIN_FILES = 5;
 
-const LANGS = [
+export const LANGS = [
   { name: 'TypeScript/JavaScript', exts: ['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs'], plugin: 'typescript-lsp', binary: 'typescript-language-server' },
   { name: 'Python', exts: ['py'], plugin: 'pyright-lsp', binary: 'pyright-langserver' },
   { name: 'Go', exts: ['go'], plugin: 'gopls-lsp', binary: 'gopls' },

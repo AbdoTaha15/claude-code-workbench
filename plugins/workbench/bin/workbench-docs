@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 import os from 'node:os';
-import path from 'node:path';
 import { getPage } from '../lib/docs-cache.mjs';
+import { docsCacheDir } from '../lib/docs-location.mjs';
 
 const baseUrl = process.env.WORKBENCH_DOCS_BASE || 'https://code.claude.com/docs/en';
-const cacheDir = process.env.CLAUDE_PLUGIN_DATA
-  ? path.join(process.env.CLAUDE_PLUGIN_DATA, 'docs')
-  : path.join(process.env.WORKBENCH_HOME || os.homedir(), '.cache', 'workbench', 'docs');
+const cacheDir = docsCacheDir(process.env.WORKBENCH_HOME || os.homedir(), process.env);
 
 for (const page of process.argv.slice(2)) {
   let r;
