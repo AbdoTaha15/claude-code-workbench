@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Typechecks each mod folder. Uses the engine-laid tsconfig when present, else
 // a temporary one pointing at $CLAUDE_CODE_DTS, else skips.
-import { existsSync, mkdtempSync, writeFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -14,7 +14,7 @@ const mods = ['workbench', 'workbench-hq', 'workbench-memory'].map((m) => join(r
 function hasTs(dir) {
   if (!existsSync(dir)) return false;
   return readdirSync(dir, { withFileTypes: true, recursive: true }).some(
-    (e) => e.isFile() && /\.ts$/.test(e.name) && !/node_modules/.test(e.parentPath ?? e.path),
+    (e) => e.isFile() && /\.tsx?$/.test(e.name) && !/node_modules/.test(e.parentPath ?? e.path),
   );
 }
 function run(cfg) {
@@ -33,13 +33,24 @@ for (const mod of mods) {
   } else if (process.env.CLAUDE_CODE_DTS && existsSync(process.env.CLAUDE_CODE_DTS)) {
     const dir = mkdtempSync(join(tmpdir(), 'wb-tsc-'));
     const cfg = join(dir, 'tsconfig.json');
+    // The shape claude-code.d.ts documents for a hooks module: no DOM, no Node types.
     writeFileSync(cfg, JSON.stringify({
-      compilerOptions: { target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', strict: true, noEmit: true, skipLibCheck: true, allowJs: false },
+      compilerOptions: {
+        target: 'es2023', lib: ['es2023'], types: [],
+        module: 'esnext', moduleResolution: 'bundler',
+        strict: true, noUncheckedIndexedAccess: true, noEmit: true, skipLibCheck: true,
+        jsx: 'react', jsxFactory: 'h', jsxFragmentFactory: 'Fragment',
+      },
       files: [resolve(process.env.CLAUDE_CODE_DTS)],
-      include: [join(mod, '**/*.ts')],
+      include: [join(mod, '**/*.ts'), join(mod, '**/*.tsx')],
+      exclude: [join(mod, '**/node_modules')],
     }));
     ranAny = true;
-    if (run(cfg) !== 0) failed = true;
+    try {
+      if (run(cfg) !== 0) failed = true;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   } else {
     console.log(`typecheck skipped: no Claude Code types (${mod})`);
   }

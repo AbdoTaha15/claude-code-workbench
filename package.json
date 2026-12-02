@@ -7,7 +7,7 @@
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test \"**/*.test.mjs\"",
     "validate": "bash scripts/validate-all.sh",
     "typecheck": "node scripts/typecheck.mjs",
     "privacy": "node scripts/privacy-scan.mjs"
