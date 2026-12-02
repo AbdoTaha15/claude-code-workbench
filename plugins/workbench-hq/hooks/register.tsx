@@ -37,10 +37,14 @@ export function usageOf(u: Usage, model: string | undefined): HqUsage {
 // last state and stops it. Module state: a reload ends the plugin's timers too.
 let timer: Timer | undefined
 let isPolling = false
+// Set by a spawn or SendMessage while a timer runs: the tick in flight may
+// hold a list taken before that agent began, so it must not stop the poll.
+let isRearmed = false
 
 async function tick($: EngineInterface): Promise<void> {
   if (isPolling) return
   isPolling = true
+  isRearmed = false
   try {
     const list: AgentInfo[] = await $.agent.list()
     const [u, model, now] = await Promise.all([
@@ -50,7 +54,7 @@ async function tick($: EngineInterface): Promise<void> {
     ])
     await update($, agentsAtom, () => agentTree(list, now))
     await update($, usageAtom, () => usageOf(u, model))
-    if (!list.some((a) => GOING.has(a.status))) {
+    if (!list.some((a) => GOING.has(a.status)) && !isRearmed) {
       timer?.cancel()
       timer = undefined
     }
@@ -61,9 +65,12 @@ async function tick($: EngineInterface): Promise<void> {
   }
 }
 
-// Never a second timer while one runs.
+// Never a second timer while one runs; one running is kept past its next tick.
 function startPolling($: EngineInterface): void {
-  if (timer) return
+  if (timer) {
+    isRearmed = true
+    return
+  }
   timer = $.clock.every(POLL_MS, () => void tick($))
 }
 

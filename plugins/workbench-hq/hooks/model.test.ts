@@ -344,7 +344,7 @@ test('tool.call hook leaves a refused task call alone', async ($, on) => {
 
 // The engine beneath the plugin for the poll: its agents and usage answered
 // from memory, the clock moved only by the test.
-function poller(on: On, agents: { list: AgentInfo[] | Error }) {
+function poller(on: On, agents: { list: AgentInfo[] | Error }, hold: { usage?: Promise<void> } = {}) {
   const clock = mock.clock(on, { now: 100_000 })
   const usage: SessionUsage = {
     startedAt: 0,
@@ -361,7 +361,10 @@ function poller(on: On, agents: { list: AgentInfo[] | Error }) {
     if (agents.list instanceof Error) throw agents.list
     return { value: agents.list }
   })
-  on('session.usage', () => ({ value: usage }))
+  on('session.usage', async () => {
+    await hold.usage
+    return { value: usage }
+  })
   on('session.model', () => ({ value: 'claude-opus' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   return { clock, lists: () => lists }
@@ -426,6 +429,34 @@ test('a spawn starts the poll and it stops once the agents finish', async ($, on
   await clock.advance(5_000)
   expect(lists()).toBe(3)
   expect(state.of('agents')).toHaveLength(2)
+})
+
+test('a spawn during the last poll keeps the poll going', async ($, on) => {
+  const state = writes(on)
+  const agents: { list: AgentInfo[] | Error } = { list: [] }
+  const hold: { usage?: Promise<void> } = {}
+  const { clock, lists } = poller(on, agents, hold)
+  on('agent.spawn', (_, e) => ({ model: e.model ?? e.parentModel, agentId: 'b' }))
+  await $.session.start(start)
+  await $.agent.spawn(spawn())
+
+  // The tick lists no agent running, then waits on the usage reading.
+  let release = () => {}
+  hold.usage = new Promise<void>((resolve) => (release = resolve))
+  await clock.advance(5_000)
+  expect(lists()).toBe(2)
+
+  // An agent spawns inside that window, before the tick decides to stop.
+  agents.list = [agent('b', { startTime: 105_000 })]
+  await $.agent.spawn(spawn())
+  release()
+  await clock.settle()
+  expect(state.last('agents')?.value).toEqual([])
+
+  // The poll did not stop: the next tick sees the new agent.
+  await clock.advance(5_000)
+  expect(lists()).toBe(3)
+  expect(ids(state.last('agents'))).toEqual(['b:running:5000'])
 })
 
 test('SendMessage to an agent starts the poll again', async ($, on) => {
