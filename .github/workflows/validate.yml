@@ -24,3 +24,9 @@ jobs:
       - name: Validate plugins
         if: steps.claude.outcome == 'success'
         run: npm run validate
+      - name: Test mods
+        if: steps.claude.outcome == 'success'
+        run: |
+          for m in workbench workbench-hq workbench-memory; do
+            claude plugin test "plugins/$m"
+          done

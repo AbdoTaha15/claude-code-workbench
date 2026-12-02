@@ -4,6 +4,7 @@
   "description": "Workbench core: setup, docs and delegation helpers.",
   "license": "MIT",
   "engines": { "claude-code": ">=2.1.334" },
+  "network": { "hosts": ["code.claude.com"] },
   "userConfig": {
     "routing_enabled": {
       "type": "boolean",
