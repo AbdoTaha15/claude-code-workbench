@@ -4,7 +4,8 @@
 // Writes the note on stdin as a handoff summary where the memory mod writes
 // its own and the SessionStart hook reads them:
 // <data>/handoff/<slug>/<ISO-timestamp>.md, scrubbed, at most 1,200
-// characters; keeps the newest 10 summaries. Prints the file's path.
+// characters, readable by the owner only; keeps the newest 10 summaries.
+// Prints the file's path.
 // It exits 0 either way; when it cannot write, stdout stays empty and the
 // reason goes to stderr.
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
@@ -27,7 +28,7 @@ function main() {
   const dir = handoffDir(data, project)
   mkdirSync(dir, { recursive: true })
   const file = join(dir, summaryName(Date.now()))
-  writeFileSync(file, note)
+  writeFileSync(file, note, { mode: 0o600 })
   for (const name of summariesToPrune(readdirSync(dir))) {
     try {
       rmSync(join(dir, name))

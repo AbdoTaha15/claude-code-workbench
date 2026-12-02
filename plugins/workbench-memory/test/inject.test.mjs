@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, utimesSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, utimesSync, existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -70,7 +70,7 @@ test('inject prints the newest fresh note only on startup', () => {
   assert.equal(inject(data, start('startup', '/projects/other')), '')
 })
 
-test('inject reads CLAUDE_PROJECT_DIR first and falls back to stdin cwd (Ruling S)', () => {
+test('inject reads CLAUDE_PROJECT_DIR first and falls back to stdin cwd', () => {
   const data = tmp()
   note(data, 'latest.md', 'From the env project.', 1000)
   // The env names the project the mod filed under; stdin cwd differs.
@@ -134,6 +134,13 @@ test('workbench-handoff writes a scrubbed summary where inject reads it', () => 
   assert.ok(text.includes('[redacted]'))
   assert.ok(!text.includes(gh))
   assert.match(inject(data, start()), /Ship it\. \[redacted\]/)
+})
+
+test('workbench-handoff writes the note readable by the owner only (0600)', { skip: process.platform === 'win32' }, () => {
+  const data = tmp()
+  const r = handoff(['--data', data, '--project', PROJECT], 'private note')
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(statSync(r.stdout.trim()).mode & 0o777, 0o600)
 })
 
 test('workbench-handoff keeps only the newest 10 summaries', () => {

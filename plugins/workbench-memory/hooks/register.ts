@@ -33,8 +33,8 @@ type Where = { data: string; root: string }
 
 // The plugin's data folder and the project directory the notes are filed
 // under. The project is CLAUDE_PROJECT_DIR, the directory the session started
-// in: what the next session's SessionStart hook reads as `cwd` at startup
-// (Ruling S). `$.session.root()` moves with /cd and worktrees, so it is only
+// in: what the next session's SessionStart hook reads as `cwd` at startup, so
+// the writer and the reader agree on the folder. `$.session.root()` moves with /cd and worktrees, so it is only
 // the fallback.
 async function where($: EngineInterface): Promise<Where | undefined> {
   const env = await $.process.hookEnv()
@@ -57,7 +57,7 @@ async function writeLatest($: EngineInterface): Promise<void> {
     branch: copy?.branch ?? null,
     now,
   })
-  // Only a note that says something new is written (Ruling W): an unchanged
+  // Only a note that says something new is written: an unchanged
   // turn keeps latest.md's time, so a newer summary or /handoff note stays the
   // newest file and is the one injected.
   const path = `${handoffDir(at.data, at.root)}/latest.md`
@@ -110,7 +110,7 @@ export const register: Register = (on) => {
     return ran
   }).catch(($, e, next) => next(e))
 
-  // Tasks, from the task tools (Ruling C: this plugin's own small parser).
+  // Tasks, from the task tools. Each plugin parses them itself: plugins stay self-contained.
   on('tool.call', { tool: ['TaskCreate', 'TaskUpdate', 'TodoWrite'] }, async ($, e, next) => {
     const ran = await next(e)
     if (ran.deny !== undefined || ran.isError) return ran

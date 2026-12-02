@@ -12,8 +12,8 @@ function main() {
   if (!input || input.source !== 'startup') return
   const data = process.env.CLAUDE_PLUGIN_DATA
   // The project the mod files notes under: CLAUDE_PROJECT_DIR, the same
-  // variable it reads (Ruling S); stdin `cwd`, the launch directory at
-  // startup, when the variable is missing.
+  // variable the mod reads, so writer and reader compute the same folder;
+  // stdin `cwd`, the launch directory at startup, when the variable is missing.
   const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined
   const project = process.env.CLAUDE_PROJECT_DIR || cwd
   if (!data || !project) return

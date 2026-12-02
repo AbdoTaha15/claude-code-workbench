@@ -228,7 +228,7 @@ test('a prompt is scrubbed before it is cut and stored', async ($, on) => {
   expect(note).not.toContain('QUJD')
 })
 
-test('latest.md is rewritten only when its content changes, so a newer summary stays newest (Ruling W)', async ($, on) => {
+test('latest.md is rewritten only when its content changes, so a newer summary stays newest', async ($, on) => {
   const fs = engine(on)
   on('model.complete', () => ({ value: answered('## Last prompt\nShip it.') }))
   on('session.compact', (_, e) => ({ messages: e.messages }))

@@ -28,13 +28,33 @@ test('scrub redacts each pattern', () => {
   assert.equal(core.scrub('max_tokens is 1024; the token budget; sk-short'), 'max_tokens is 1024; the token budget; sk-short')
 })
 
-test('an unterminated private key block is redacted to the end (Ruling V)', () => {
+test('scrub redacts secret values under JSON keys', () => {
+  for (const key of ['password', 'secret', 'token', 'api_key', 'API_KEY']) {
+    assert.equal(core.scrub(`{"user": "a", "${key}": "s3cr3t value", "n": 1}`), '{"user": "a", [redacted], "n": 1}', key)
+  }
+  assert.equal(core.scrub('{"token":"x\\"y"}'), '{[redacted]}')
+  assert.equal(core.scrub('{"max_tokens": 1024, "tokenizer": "bpe"}'), '{"max_tokens": 1024, "tokenizer": "bpe"}')
+})
+
+test('scrub redacts a Bearer authorization header', () => {
+  assert.equal(core.scrub('curl -H Authorization: Bearer abc.def-123 https://x'), 'curl -H [redacted] https://x')
+  assert.equal(core.scrub('authorization:bearer   tok'), '[redacted]')
+  assert.equal(core.scrub('Authorization: Basic'), 'Authorization: Basic')
+})
+
+test('scrub redacts a fine-grained GitHub token', () => {
+  const pat = 'github' + '_pat_' + '11ABCDEFG0' + 'x'.repeat(40)
+  assert.equal(core.scrub(`use ${pat} here`), 'use [redacted] here')
+  assert.equal(core.scrub('github_pat_short'), 'github_pat_short')
+})
+
+test('an unterminated private key block is redacted to the end', () => {
   assert.equal(core.scrub(`before\n-----BEGIN PRIVATE ${'KEY'}-----\nMIIEow\nIBAAK`), 'before\n[redacted]')
   // Two whole blocks stay two redactions, with the text between them kept.
   assert.equal(core.scrub(`${KEY}\nmid\n${KEY}`), '[redacted]\nmid\n[redacted]')
 })
 
-// Ruling S: one slug function for the writer (mod, helper) and the reader.
+// One slug function for the writer (mod, helper) and the reader.
 test('projectSlug turns the project directory into one folder name', () => {
   for (const [root, slug] of [
     ['/projects/my-app', 'projects-my-app'],

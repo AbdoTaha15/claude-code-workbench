@@ -18,12 +18,16 @@ export function projectSlug(root) {
 }
 
 const SECRETS = [
-  // A private key block; one with no END line runs to the end of the text (Ruling V).
+  // A private key block; one with no END line runs to the end of the text (errs toward redaction).
   /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*$)/g,
   /AKIA[0-9A-Z]{16}/g,
   /sk-[A-Za-z0-9_-]{20,}/g,
   /gh[pousr]_[A-Za-z0-9]{30,}/g,
+  /github_pat_[A-Za-z0-9_]{20,}/g,
   /xox[abposr]-[A-Za-z0-9-]{10,}/g,
+  /Authorization:\s*Bearer\s+\S+/gi,
+  // A JSON key and its string value, escaped quotes included.
+  /"(password|secret|token|api_key)"\s*:\s*"(?:[^"\\]|\\.)*"/gi,
   /(password|secret|token|api[_-]?key)\s*[:=]\s*\S+/gi,
 ]
 

@@ -88,7 +88,7 @@ export function renderRollingNote(input: RollingNoteInput): string {
   return capNote(scrub(note))
 }
 
-/** Rolling notes that say the same, whatever their `Updated` line (Ruling W). */
+/** Rolling notes that say the same, whatever their `Updated` line: such a note is not rewritten. */
 export function isSameNote(a: string, b: string): boolean {
   const body = (note: string) => note.replace(/^Updated [^\n]*\n?/, '').trim()
   return body(a) === body(b)

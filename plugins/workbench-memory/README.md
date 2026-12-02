@@ -11,7 +11,7 @@ It sits on top of Claude Code's official auto memory, which stays the place for 
 - Summary on compaction: when the conversation is compacted, one Haiku call turns the recent messages plus the rolling note into a note of at most 1,200 characters. If it fails or times out, the rolling note stands.
 - Manual: `/workbench-memory:handoff` has Claude write the note with the main model and save it with `workbench-handoff`. This also works where mods do not run.
 
-Notes live in the plugin's data folder (`${CLAUDE_PLUGIN_DATA}/handoff/<project>/`), never in your project. The newest 10 per project are kept. Every note is scrubbed for common secret patterns (tokens, keys, `key=value` pairs, private-key blocks) before it is cut and written.
+Notes live in the plugin's data folder (`${CLAUDE_PLUGIN_DATA}/handoff/<project>/`), never in your project. The newest 10 per project are kept. Every note is scrubbed for common secret patterns (API keys and tokens, including GitHub fine-grained tokens, `key=value` pairs and JSON `"password"`/`"secret"`/`"token"`/`"api_key"` values, Bearer authorization headers, private-key blocks) before it is cut and written.
 
 **Reading.** A SessionStart hook (matcher `startup` only; `/resume` already restores the conversation) injects the newest note for the current project if it is less than 7 days old, capped at 1,200 characters. That is separate from the core plugin's guidance budget.
 
