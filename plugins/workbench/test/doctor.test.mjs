@@ -384,3 +384,25 @@ test('always-on-context counts each file once when cwd is the home folder', asyn
   assert.equal(c.status, 'ok');
   assert.match(c.message, /5,100 characters/);
 });
+
+test('plugin-duplicates keeps the @workbench copy and suggests uninstalling the others', async () => {
+  const f = healthy();
+  putJson(path.join(f.home, '.claude', 'plugins', 'installed_plugins.json'), {
+    version: 2,
+    plugins: {
+      'workbench-memory@a-fork': [{ scope: 'user' }],
+      'workbench-memory@workbench': [{ scope: 'user' }],
+      'workbench-memory@another': [{ scope: 'user' }],
+    },
+  });
+  const c = get(await runDoctor(f.home, f.cwd, opts(f)), 'plugin-duplicates');
+  assert.equal(c.status, 'warn');
+  assert.equal(c.fix, 'claude plugin uninstall workbench-memory@a-fork ; claude plugin uninstall workbench-memory@another');
+});
+
+test('mcp-count says plugin-provided servers and connectors are not counted', async () => {
+  const f = healthy();
+  assert.match(get(await runDoctor(f.home, f.cwd, opts(f)), 'mcp-count').message, /\(plugin-provided servers and connectors not counted\)/);
+  putJson(path.join(f.home, '.claude.json'), { mcpServers: { a: { command: 'a' }, b: { command: 'b' }, c: { command: 'c' }, d: { command: 'd' }, e: { command: 'e' } } });
+  assert.match(get(await runDoctor(f.home, f.cwd, opts(f)), 'mcp-count').message, /\(plugin-provided servers and connectors not counted\)/);
+});

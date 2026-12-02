@@ -22,7 +22,7 @@ Neither server works until its binary is on PATH. This plugin installs nothing a
 
 The last command it prints is `claude plugin install workbench-intel@workbench`.
 
-**If CodeGraph's own installer already registered a server** (`codegraph install` writes one to `~/.claude.json`), setup notes it and skips only the CodeGraph binary install. Installing `workbench-intel` still registers its own `codegraph` server, so you end up with two. Remove one: either `claude mcp remove codegraph -s user` (check the scope with `claude mcp list`), or uninstall `workbench-intel` if you do not want its Graphify entry either. `/workbench:doctor` only reads `~/.claude.json` and the project's `.mcp.json`; it does not see servers a plugin provides, so it flags this duplicate only when the same server is registered twice in those files. Check `/mcp` for the full list.
+**If CodeGraph's own installer already registered a server** (`codegraph install` writes `codegraph serve --mcp` to `~/.claude.json`), setup notes it. You can still install `workbench-intel` for Graphify: its `codegraph` entry is the same command, and Claude Code connects to a server once per command and gives a server you registered yourself precedence over a plugin's identical one, so it uses that entry and ignores the plugin's duplicate: there is one `codegraph` connection and nothing to remove. `/mcp` shows the one server. `/workbench:doctor` counts only the servers in `~/.claude.json` and the project's `.mcp.json`, not plugin-provided servers or connectors.
 
 ## Dart and Flutter
 

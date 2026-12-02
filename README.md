@@ -68,7 +68,7 @@ More detail, including what each plugin needs, is in [docs/compatibility.md](doc
 - Claude Code 2.1.334 or later (every plugin declares `engines: claude-code >=2.1.334`).
 - Node.js 20 or later on your PATH for the script-based features: the always-on guidance hook, `workbench-docs`, `setup`, `undo`, `doctor`, handoff injection, and the HQ status-line fallback. A script that runs but cannot do its job prints nothing on stdout and exits 0. If Node is missing, only the status-line shim (a plain `sh` script) stays silent; the hooks that call `node` fail to launch, which Claude Code reports as a non-blocking hook error and the session carries on. The mods (pane, band, routing) run inside Claude Code and need no Node.
 - `git` for the memory scaffold and branch names in handoff notes.
-- `codegraph` and `graphify-mcp` on PATH for `workbench-intel` (setup offers the install commands).
+- `codegraph` and `graphify-mcp` on PATH for `workbench-intel` (setup offers the install commands). If CodeGraph's own installer already registered its server, Claude Code uses that entry and ignores the plugin's identical one, so you still get one `codegraph` connection.
 
 ## Updates
 

@@ -193,7 +193,8 @@ test('intel skips CodeGraph already registered', () => {
   const home = tmp('wbhome-');
   put(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { codegraph: { command: 'codegraph', args: ['serve'] } } }));
   const { out } = run(home, ['intel'], fakePath('codegraph', 'graphify-mcp'));
-  assert.ok(out.notes.some((n) => n.includes('CodeGraph already registered by its own installer; skipping')));
+  assert.ok(out.notes.includes("CodeGraph already registered by its own installer; Claude Code uses that entry and ignores the plugin's duplicate"), JSON.stringify(out.notes));
+  assert.ok(!out.notes.some((n) => /claude mcp remove/.test(n)));
   assert.deepEqual(out.commands, ['claude plugin install workbench-intel@workbench']);
 });
 

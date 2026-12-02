@@ -14,6 +14,7 @@ const MIN_CLAUDE = [2, 1, 334];
 const DOCS_WARN_DAYS = 7;
 const DAY = 24 * 3600 * 1000;
 const CORE = 'workbench@workbench';
+const OURS = 'workbench'; // this marketplace's name
 
 const ok = (id, message) => ({ id, status: 'ok', message });
 const info = (id, message) => ({ id, status: 'info', message });
@@ -161,10 +162,11 @@ function checkMcpCount({ servers, problems, seenFile }) {
   if (problems.length) return warn(id, `Cannot read MCP servers from ${problems.join(', ')}.`, invalidFix(problems[0]));
   if (!seenFile) return info(id, 'No ~/.claude.json or .mcp.json found.');
   const names = [...new Set(servers.map((s) => s.name))];
-  if (names.length <= MCP_LIMIT) return ok(id, `${plural(names.length, 'enabled MCP server')} (limit ${MCP_LIMIT}).`);
+  const scope = '(plugin-provided servers and connectors not counted)';
+  if (names.length <= MCP_LIMIT) return ok(id, `${plural(names.length, 'enabled MCP server')} (limit ${MCP_LIMIT}) ${scope}.`);
   return warn(
     id,
-    `${names.length} enabled MCP servers (${names.join(', ')}); more than ${MCP_LIMIT} adds tool definitions to every session.`,
+    `${names.length} enabled MCP servers (${names.join(', ')}) ${scope}; more than ${MCP_LIMIT} adds tool definitions to every session.`,
     'Remove or disable the ones you do not use: `claude mcp remove <name>`, or turn them off in /mcp.',
   );
 }
@@ -205,7 +207,9 @@ function checkPluginDuplicates(home) {
   }
   const dups = [...byName].filter(([, m]) => m.length > 1);
   if (dups.length === 0) return ok(id, 'No plugin is installed from two marketplaces.');
-  const fixes = dups.flatMap(([name, markets]) => markets.slice(1).map((m) => `claude plugin uninstall ${name}@${m}`));
+  // Keep the copy from this marketplace when there is one; otherwise keep the first and drop the rest.
+  const extras = (markets) => (markets.includes(OURS) ? markets.filter((m) => m !== OURS) : markets.slice(1));
+  const fixes = dups.flatMap(([name, markets]) => extras(markets).map((m) => `claude plugin uninstall ${name}@${m}`));
   return warn(
     id,
     `Installed from more than one marketplace: ${dups.map(([n, m]) => `${n} (${m.join(', ')})`).join('; ')}.`,

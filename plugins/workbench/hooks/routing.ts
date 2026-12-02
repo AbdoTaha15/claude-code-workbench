@@ -8,6 +8,8 @@ export type SpawnFacts = {
   fork: boolean
   isTeammate?: true
   workflow?: unknown
+  // Set when the spawn resumes an existing subagent; it keeps the model it started with.
+  resume?: unknown
 }
 
 export type RoutingConfig = { enabled: boolean; explore: string; general: string; plan: string }
@@ -22,7 +24,7 @@ const BUILT_INS: Readonly<Record<string, 'explore' | 'general' | 'plan'>> = {
 // The model to set on a spawn, or undefined to leave it as the call made it.
 export function chooseModel(input: SpawnFacts, cfg: RoutingConfig, forced: boolean): string | undefined {
   if (!cfg.enabled || forced) return undefined
-  if (!input.isBuiltin || input.fork || input.isTeammate || input.workflow !== undefined) return undefined
+  if (!input.isBuiltin || input.fork || input.isTeammate || input.workflow !== undefined || input.resume) return undefined
   if (input.model) return undefined
   const key = Object.hasOwn(BUILT_INS, input.subagentType) ? BUILT_INS[input.subagentType] : undefined
   return key ? cfg[key] || undefined : undefined

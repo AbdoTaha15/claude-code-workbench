@@ -21,7 +21,8 @@ export function plan({ home, pathEnv }) {
       out.commands.push('pipx install "graphifyy[mcp]"');
     }
   }
-  if (codegraphRegistered(home)) out.notes.push('CodeGraph already registered by its own installer; skipping');
+  // Claude Code connects once per server command: the user-scope entry wins over the plugin's identical one.
+  if (codegraphRegistered(home)) out.notes.push("CodeGraph already registered by its own installer; Claude Code uses that entry and ignores the plugin's duplicate");
   out.commands.push('claude plugin install workbench-intel@workbench');
   return out;
 }

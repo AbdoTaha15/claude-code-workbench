@@ -47,6 +47,10 @@ test('skips forks, teammates and workflow agents', () => {
   expect(chooseModel(spawn('general-purpose', { workflow: { runId: 'wf_1' } }), DEFAULTS, false)).toBe(undefined)
 })
 
+test('skips a resumed agent', () => {
+  expect(chooseModel(spawn('general-purpose', { resume: { agentId: 'a1' } }), DEFAULTS, false)).toBe(undefined)
+})
+
 test('stands down when the subagent model is forced', () => {
   expect(chooseModel(spawn('Explore'), DEFAULTS, true)).toBe(undefined)
 })
@@ -106,6 +110,13 @@ test('hook leaves plugin agents, forks and teammates alone', async ($, on) => {
   await $.agent.spawn(raised('fork', { fork: true }))
   await $.agent.spawn(raised('general-purpose', { isTeammate: true }))
   expect(seen.map((e) => e.model)).toEqual([undefined, undefined, undefined])
+})
+
+test('hook leaves a resumed subagent alone', async ($, on) => {
+  const seen = engine(on)
+  await $.agent.spawn(raised('Explore', { resume: { agentId: 'agent_1' }, prompt: 'Carry on.' }))
+  expect(seen.length).toBe(1)
+  expect(seen[0]?.model).toBe(undefined)
 })
 
 test('hook leaves a project or user agent named Explore alone', async ($, on) => {

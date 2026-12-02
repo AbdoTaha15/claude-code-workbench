@@ -11,8 +11,8 @@ A read-only health check of the user's Claude Code environment. It changes nothi
 2. Start with a one-line summary: how many warnings, how many checks passed.
 3. For each `warn`, in plain words: what it means for the user and why it matters, then the `fix` as a suggestion they can run themselves. Keep it short. What the checks mean:
    - `always-on-context`: CLAUDE.md files and rule files without `paths:` load into every session. Over 8,000 characters costs context on every turn.
-   - `mcp-count` / `mcp-duplicates`: every enabled MCP server adds tool definitions to every session; more than 4, or the same server registered twice, is waste.
-   - `plugin-duplicates`: the same plugin installed from two marketplaces loads its skills and hooks twice.
+   - `mcp-count` / `mcp-duplicates`: every enabled MCP server adds tool definitions to every session; more than 4, or the same server registered twice, is waste. Only `~/.claude.json` and the project's `.mcp.json` are counted; plugin-provided servers and connectors are not (see `/mcp` for those).
+   - `plugin-duplicates`: the same plugin installed from two marketplaces loads its skills and hooks twice. The fix keeps the `@workbench` copy when there is one.
    - `lsp-binaries`: an enabled language-server plugin does nothing until its binary is on PATH.
    - `node` / `engines`: workbench scripts need Node 20 or later, and the plugins need Claude Code 2.1.334 or later.
    - `docs-cache`: the docs cache that `workbench-docs` keeps in the plugin's data folder normally refreshes every 24 hours; an old one suggests fetching is failing.
