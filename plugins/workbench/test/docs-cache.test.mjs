@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { getPage } from '../lib/docs-cache.mjs';
+import { getPage, headings, grepLines } from '../lib/docs-cache.mjs';
 
 const H = 3600 * 1000;
 const NOW = 1_800_000_000_000;
@@ -81,29 +81,150 @@ test('rejects unsafe page names', async () => {
   assert.equal(s.calls.length, 0);
 });
 
-test('CLI exits 0 and prints headers', async () => {
+test('getPage without a cache dir fetches, writes nothing and reports file null', async () => {
+  const s = stub(() => ok('hello'));
+  const r = await getPage('sub-agents', mk(null, s.fetchImpl));
+  assert.equal(r.state, 'fresh');
+  assert.equal(r.text, 'hello');
+  assert.equal(r.file, null);
+  assert.equal(s.calls.length, 1);
+});
+
+test('getPage reports the cache file path', async () => {
+  const cacheDir = tmp();
+  const r = await getPage('sub-agents', mk(cacheDir, stub(() => ok('hello')).fetchImpl));
+  assert.equal(r.file, path.join(cacheDir, 'sub-agents.md'));
+});
+
+test('headings lists markdown headings with line numbers and skips code fences', () => {
+  const text = '# Title\nbody\n```bash\n# not a heading\n```\n## Choose a model\n~~~\n## nope\n~~~\n### Effort\n';
+  assert.deepEqual(headings(text), ['L1 # Title', 'L6 ## Choose a model', 'L10 ### Effort']);
+});
+
+test('grepLines prints matches with 2 lines of context and separates groups', () => {
+  const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
+  lines[4] = 'the model field';
+  lines[15] = 'another MODEL';
+  const out = grepLines(lines.join('\n'), /model/i);
+  assert.deepEqual(out, [
+    'L3  line 3', 'L4  line 4', 'L5: the model field', 'L6  line 6', 'L7  line 7',
+    '--',
+    'L14  line 14', 'L15  line 15', 'L16: another MODEL', 'L17  line 17', 'L18  line 18',
+  ]);
+});
+
+/** A local docs server. `pages` maps a path like '/hooks.md' to its body. */
+async function serve(pages) {
   const server = http.createServer((req, res) => {
-    if (req.url === '/hooks.md') { res.end('HOOKS BODY'); } else { res.statusCode = 404; res.end('no'); }
+    if (pages[req.url] != null) res.end(pages[req.url]);
+    else { res.statusCode = 404; res.end('no'); }
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const home = tmp();
-  const env = { ...process.env, WORKBENCH_HOME: home, WORKBENCH_DOCS_BASE: `http://127.0.0.1:${server.address().port}`, CLAUDE_PLUGIN_DATA: '' };
-  delete env.CLAUDE_PLUGIN_DATA;
-  const run = (...args) => new Promise((resolve) => {
+  return { server, base: `http://127.0.0.1:${server.address().port}` };
+}
+function cli(base, home, extraEnv = {}) {
+  const env = { ...process.env, WORKBENCH_HOME: home, WORKBENCH_DOCS_BASE: base, ...extraEnv };
+  if (!('CLAUDE_PLUGIN_DATA' in extraEnv)) delete env.CLAUDE_PLUGIN_DATA;
+  return (...args) => new Promise((resolve) => {
     const c = spawn(process.execPath, [BIN, ...args], { env });
     let out = '';
     c.stdout.on('data', (d) => (out += d));
     c.on('close', (code) => resolve({ code, out }));
   });
+}
+/** A page shaped like the real sub-agents.md: ~250 KB, many headings, long bodies. */
+function bigPage(sections = 400) {
+  const parts = ['# Big page'];
+  for (let i = 0; i < sections; i++) {
+    parts.push(`## Section ${i} about the model and effort settings`);
+    parts.push(('Body text that mentions model and effort. ').repeat(14));
+  }
+  return parts.join('\n');
+}
+
+test('CLI exits 0 and prints a status line, the cache path and headings, never the body', async () => {
+  const { server, base } = await serve({ '/hooks.md': '# Hooks\nHOOKS BODY\n## Events\nmore body' });
+  const cacheDir = tmp();
+  const run = cli(base, tmp());
   try {
-    const a = await run('hooks', 'missing', '../x');
+    const a = await run('--cache-dir', cacheDir, 'hooks', 'missing', '../x');
     assert.equal(a.code, 0);
     assert.match(a.out, /^=== hooks · fresh \d{4}-\d\d-\d\dT.*? ===$/m);
-    assert.match(a.out, /HOOKS BODY/);
+    assert.ok(a.out.includes(`cache: ${path.join(cacheDir, 'hooks.md')}`));
+    assert.match(a.out, /^L1 # Hooks$/m);
+    assert.match(a.out, /^L3 ## Events$/m);
+    assert.doesNotMatch(a.out, /HOOKS BODY/);
     assert.match(a.out, /^=== missing · unavailable \(offline, no cache\) ===$/m);
     assert.match(a.out, /^=== \.\.\/x · unavailable \(offline, no cache\) ===$/m);
-    const b = await run('hooks');
+    const b = await run('--cache-dir', cacheDir, 'hooks');
     assert.match(b.out, /^=== hooks · cached /m);
+  } finally {
+    server.close();
+  }
+});
+
+test('CLI output is capped at 8,000 characters for two large pages', async () => {
+  const { server, base } = await serve({ '/sub-agents.md': bigPage(), '/model-config.md': bigPage(500) });
+  const run = cli(base, tmp());
+  try {
+    const r = await run('--cache-dir', tmp(), 'sub-agents', 'model-config');
+    assert.equal(r.code, 0);
+    assert.ok(r.out.length <= 8000, `length ${r.out.length}`);
+    assert.match(r.out, /^=== sub-agents · fresh /m);
+    assert.match(r.out, /^=== model-config · fresh /m);
+    assert.match(r.out, /truncated/);
+  } finally {
+    server.close();
+  }
+});
+
+test('CLI --grep prints matching lines with context, capped at 8,000 characters', async () => {
+  const page = ['# Models', 'intro', 'a', '`model`: the alias to use', 'b', 'c', 'd', 'e', 'f', '`effort`: low to max'].join('\n');
+  const { server, base } = await serve({ '/model-config.md': page, '/sub-agents.md': bigPage() });
+  const run = cli(base, tmp());
+  try {
+    const r = await run('--cache-dir', tmp(), '--grep', '`model`', 'model-config');
+    assert.equal(r.code, 0);
+    assert.match(r.out, /^L4: `model`: the alias to use$/m);
+    assert.match(r.out, /^L2  intro$/m);
+    assert.match(r.out, /^L6  c$/m);
+    assert.doesNotMatch(r.out, /effort/);
+    assert.doesNotMatch(r.out, /^L1 # Models$/m, 'headings are replaced by matches');
+    const big = await run('--cache-dir', tmp(), '--grep', 'model', 'sub-agents');
+    assert.ok(big.out.length <= 8000, `length ${big.out.length}`);
+    assert.match(big.out, /truncated/);
+    const bad = await run('--grep', '(', 'model-config');
+    assert.equal(bad.code, 0);
+    assert.match(bad.out, /invalid --grep/);
+  } finally {
+    server.close();
+  }
+});
+
+test('CLI caches nothing without --cache-dir or CLAUDE_PLUGIN_DATA, and says so', async () => {
+  const { server, base } = await serve({ '/hooks.md': '# Hooks' });
+  const home = tmp();
+  const run = cli(base, home);
+  try {
+    const r = await run('hooks');
+    assert.equal(r.code, 0);
+    assert.match(r.out, /^=== hooks · fresh /m);
+    assert.match(r.out, /not cached/);
+    assert.match(r.out, /^L1 # Hooks$/m);
+    assert.deepEqual(fs.readdirSync(home), [], 'nothing written under the home folder');
+  } finally {
+    server.close();
+  }
+});
+
+test('CLI caches under CLAUDE_PLUGIN_DATA/docs when the variable is set', async () => {
+  const { server, base } = await serve({ '/hooks.md': '# Hooks' });
+  const data = tmp();
+  const run = cli(base, tmp(), { CLAUDE_PLUGIN_DATA: data });
+  try {
+    const r = await run('hooks');
+    assert.ok(r.out.includes(`cache: ${path.join(data, 'docs', 'hooks.md')}`));
+    assert.equal(fs.readFileSync(path.join(data, 'docs', 'hooks.md'), 'utf8'), '# Hooks');
   } finally {
     server.close();
   }

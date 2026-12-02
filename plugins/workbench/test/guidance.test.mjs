@@ -27,7 +27,8 @@ test('skill references the docs script and routing options', () => {
   assert.match(s, /^---\nname: delegate\n/);
   assert.match(s, /^description: \S/m);
   for (const needle of [
-    'workbench-docs sub-agents model-config',
+    'workbench-docs --cache-dir "${CLAUDE_PLUGIN_DATA}/docs" sub-agents model-config',
+    '--grep',
     '${user_config.model_explore}',
     '${user_config.model_general}',
     '${user_config.model_plan}',
@@ -58,4 +59,23 @@ test('guidance falls back to haiku/sonnet/opus when options are unset', () => {
   assert.ok(out.includes('haiku for search'));
   assert.ok(out.includes('sonnet for implementation'));
   assert.ok(out.includes('opus for hard debugging'));
+});
+
+test('the model rule is scoped to built-in agent types; plugin and custom agents keep their own model', () => {
+  const out = run().stdout;
+  assert.match(out, /built-in/);
+  assert.match(out, /general-purpose, Explore, Plan/);
+  assert.match(out, /plugin and custom agents/i);
+  assert.doesNotMatch(out, /on every Agent call/);
+  const s = fs.readFileSync(SKILL, 'utf8');
+  assert.doesNotMatch(s, /on every Agent call/);
+  assert.doesNotMatch(s, /Do not leave `model` out/);
+  assert.match(s, /plugin and custom agents/i);
+  assert.match(s, /unless the user asks/);
+});
+
+test('the delegate skill never asks for whole docs pages to be printed', () => {
+  const s = fs.readFileSync(SKILL, 'utf8');
+  assert.match(s, /Grep/);
+  assert.match(s, /8,000/);
 });

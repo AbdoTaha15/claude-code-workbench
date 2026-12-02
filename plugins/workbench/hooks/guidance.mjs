@@ -10,7 +10,8 @@ const text = `Workbench guidance (always on)
 Delegation
 - Before you start a subagent, load the \`delegate\` skill: it fetches current docs and holds the routing table.
 - Brief every subagent as if it knew nothing: goal, relevant files, constraints, what to return. It cannot see this conversation.
-- Pass \`model\` and \`effort\` on every Agent call. Pick the cheapest model that can reliably do the task: ${explore} for search, read, summarise; ${general} for implementation, tests, docs; ${plan} for hard debugging, multi-file refactors, design or security review.
+- For the built-in agent types (general-purpose, Explore, Plan), pass \`model\` and \`effort\` on the Agent call. Pick the cheapest model that can reliably do the task: ${explore} for search, read, summarise; ${general} for implementation, tests, docs; ${plan} for hard debugging, multi-file refactors, design or security review.
+- Leave \`model\` off for plugin and custom agents unless the user asks: their definition sets it.
 - To continue a finished subagent, use SendMessage instead of starting a new one.
 - Keep architecture decisions, ambiguous trade-offs and final verification in this session. Treat a subagent's report as a claim and check what matters.
 

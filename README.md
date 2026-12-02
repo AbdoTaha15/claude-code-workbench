@@ -41,7 +41,7 @@ Then try:
 
 - `/workbench-hq` opens the HQ pane (phases, agents, spend). Ask Claude to create tasks with a `metadata.phase` and the band above the prompt fills in.
 - `/workbench:doctor` is a read-only health check: context size, MCP servers and duplicates, missing binaries, stale docs cache.
-- `/workbench:delegate` is the skill Claude loads before starting a subagent; it fetches the current sub-agent and model docs.
+- `/workbench:delegate` is the skill Claude loads before starting a subagent; it checks the current sub-agent and model docs and greps the parts it needs.
 - `/workbench-memory:handoff` writes a handoff note on demand.
 
 ## Removing it
@@ -86,7 +86,7 @@ The pane has an Agents view (session cost and limit tiles, a main-session row, o
 
 ## Privacy and trust
 
-- No telemetry and no server. The only network request the plugins make is `workbench-docs`, which fetches `https://code.claude.com/docs/en/<page>.md` and caches it for 24 hours. The one model call is the optional Haiku summary that `workbench-memory` writes when a conversation is compacted; the rest of the plugins make none.
+- No telemetry and no server. The only network request the plugins make is `workbench-docs`, which fetches `https://code.claude.com/docs/en/<page>.md` and caches it for 24 hours in the core plugin's own data folder. The one model call is the optional Haiku summary that `workbench-memory` writes when a conversation is compacted; the rest of the plugins make none.
 - The HQ and memory plugins are mods: code that runs with your permissions inside Claude Code. `claude plugin validate plugins/<name>` lists what each one does before you install it. Install mods only from sources you trust.
 - Handoff notes are scrubbed for common secret patterns and stored in the plugin's own data folder, never in your project.
 

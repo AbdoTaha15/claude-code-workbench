@@ -258,9 +258,10 @@ function checkEngines(pathEnv) {
   return warn(id, `Claude Code ${v.join('.')} is older than the required >=${need}.`, 'claude update');
 }
 
-function checkDocsCache(home, env, now) {
+function checkDocsCache(cacheDir, env, now) {
   const id = 'docs-cache';
-  const dir = docsCacheDir(home, env);
+  const dir = docsCacheDir(cacheDir, env);
+  if (!dir) return info(id, 'No docs cache folder given (run with --cache-dir); nothing to check.');
   let names;
   try {
     names = fs.readdirSync(dir).filter((n) => n.endsWith('.json'));
@@ -279,7 +280,7 @@ function checkDocsCache(home, env, now) {
   return warn(
     id,
     `Newest cached page is ${plural(days, 'day')} old; refreshing normally happens every 24 hours, so fetching may be failing.`,
-    `Check your network, then run: workbench-docs ${newest.page}`,
+    `Check your network, then run: workbench-docs --cache-dir "${dir}" ${newest.page}`,
   );
 }
 
@@ -308,7 +309,8 @@ function checkLedger(home) {
 }
 
 /**
- * Run every check. Read-only. `opts` exists for tests: pathEnv, env, nodeVersion, now.
+ * Run every check. Read-only. `opts.cacheDir` is the docs cache folder (--cache-dir); the others exist for tests:
+ * pathEnv, env, nodeVersion, now.
  * Returns { checks: [{ id, status: 'ok'|'warn'|'info', message, fix? }] }.
  */
 export async function runDoctor(home, cwd, opts = {}) {
@@ -325,7 +327,7 @@ export async function runDoctor(home, cwd, opts = {}) {
     checkLsp(home, pathEnv),
     checkNode(nodeVersion),
     checkEngines(pathEnv),
-    checkDocsCache(home, env, now),
+    checkDocsCache(opts.cacheDir, env, now),
     checkLedger(home),
   ];
   return { checks };

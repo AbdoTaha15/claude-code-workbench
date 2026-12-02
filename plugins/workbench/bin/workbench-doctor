@@ -1,13 +1,17 @@
 #!/usr/bin/env node
-// workbench-doctor [--text]: report problems in the Claude Code environment. Read-only: it never changes anything.
+// workbench-doctor [--text] [--cache-dir <dir>]: report problems in the Claude Code environment. Read-only: it never
+// changes anything. --cache-dir is the docs cache folder that workbench-docs uses (the skill passes it).
 import os from 'node:os';
 import { runDoctor } from '../lib/doctor.mjs';
 
 const home = process.env.WORKBENCH_HOME || os.homedir();
-const text = process.argv.includes('--text');
+const args = process.argv.slice(2);
+const text = args.includes('--text');
+const at = args.indexOf('--cache-dir');
+const cacheDir = at >= 0 ? args[at + 1] || null : null;
 
 try {
-  const r = await runDoctor(home, process.cwd());
+  const r = await runDoctor(home, process.cwd(), { cacheDir });
   if (!text) {
     process.stdout.write(JSON.stringify(r, null, 2) + '\n');
   } else {

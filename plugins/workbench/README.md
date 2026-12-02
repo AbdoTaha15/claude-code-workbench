@@ -6,13 +6,13 @@ Install: `/plugin install workbench@workbench` (the bundle `workbench-suite` inc
 
 ## What it adds
 
-**Always-on guidance.** A SessionStart hook (matcher `startup|resume|clear|compact`) prints about 1,000 characters, never more than 1,500: brief subagents as if they knew nothing, pass `model` and `effort` on every Agent call, pick the cheapest model that can do the job, and set `metadata.phase` when creating tasks (so the HQ panel can group them). Nothing else is injected.
+**Always-on guidance.** A SessionStart hook (matcher `startup|resume|clear|compact`) prints about 1,000 characters, never more than 1,500: brief subagents as if they knew nothing, pass `model` and `effort` when starting a built-in subagent (leave `model` off for plugin and custom agents unless you ask), pick the cheapest model that can do the job, and set `metadata.phase` when creating tasks (so the HQ panel can group them). Nothing else is injected.
 
 **Skills**
 
 | Skill | What it does |
 |---|---|
-| `/workbench:delegate` | Claude loads it before starting a subagent. It runs `workbench-docs sub-agents model-config`, which fetches the current docs from `https://code.claude.com/docs/en/<page>.md`, caches them for 24 hours and falls back to the cached copy (marked STALE) or an "unavailable" line when offline. Then it gives the routing table and the rules for a self-contained brief. |
+| `/workbench:delegate` | Claude loads it before starting a subagent. It runs `workbench-docs --cache-dir "${CLAUDE_PLUGIN_DATA}/docs" sub-agents model-config`, which fetches the current docs from `https://code.claude.com/docs/en/<page>.md`, caches them for 24 hours in the plugin's data folder and prints a status line, the cached file's path and the page headings (never the whole page; at most 8,000 characters). Claude then greps for the parameter it needs (`--grep <regex>`, matching lines with 2 lines of context) or reads the cached file. Offline it falls back to the cached copy (marked STALE) or an "unavailable" line. Then it gives the routing table and the rules for a self-contained brief. |
 | `/workbench:setup` | Optional, consented setup steps, each shown first and recorded in a ledger (see below). |
 | `/workbench:undo` | Restores exactly what setup recorded. |
 | `/workbench:doctor` | A read-only health check that never applies a fix. |
@@ -62,7 +62,7 @@ Runs `workbench-doctor --text` and explains every warning. Checks: recurring alw
 
 ## Command line helpers
 
-These are on PATH while the plugin is enabled (`bin/`): `workbench-docs <page...>`, `workbench-setup <step> [--apply]`, `workbench-undo [--apply]`, `workbench-doctor [--text]`. Every script honours `WORKBENCH_HOME` (default: your home folder), prints nothing on stdout when it cannot do its job, and exits 0.
+These are on PATH while the plugin is enabled (`bin/`): `workbench-docs [--cache-dir <dir>] [--grep <regex>] <page...>`, `workbench-setup <step> [--apply]`, `workbench-undo [--apply]`, `workbench-doctor [--text] [--cache-dir <dir>]`. `workbench-docs` caches pages only in the folder given with `--cache-dir` (the skills pass the plugin's data folder) or in `$CLAUDE_PLUGIN_DATA/docs`; with neither it fetches and caches nothing. Every script honours `WORKBENCH_HOME` (default: your home folder), prints nothing on stdout when it cannot do its job, and exits 0.
 
 ## Tests
 

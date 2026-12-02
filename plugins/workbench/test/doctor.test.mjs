@@ -39,13 +39,13 @@ function healthy() {
     plugins: { 'workbench@workbench': [{ scope: 'user', version: '0.1.0' }] },
   });
   putJson(path.join(home, '.claude.json'), { mcpServers: { alpha: { command: 'alpha-mcp', args: ['--x'] } } });
-  const docs = docsCacheDir(home, {});
+  const docs = tmp('wbdocs-');
   put(path.join(docs, 'hooks.md'), '# hooks');
   putJson(path.join(docs, 'hooks.json'), { fetchedAt: NOW - 3600_000 });
-  return { home, cwd, pathEnv: fakePath() };
+  return { home, cwd, docs, pathEnv: fakePath() };
 }
 
-const opts = (f, extra = {}) => ({ pathEnv: f.pathEnv, env: {}, now: NOW, ...extra });
+const opts = (f, extra = {}) => ({ pathEnv: f.pathEnv, env: {}, now: NOW, cacheDir: f.docs, ...extra });
 const get = (r, id) => {
   const c = r.checks.find((x) => x.id === id);
   assert.ok(c, `check ${id} missing`);
@@ -91,9 +91,28 @@ test('a healthy fixture passes every check, with all nine ids', async () => {
   }
 });
 
-test('docs cache location rule is shared: CLAUDE_PLUGIN_DATA wins, else <home>/.cache/workbench/docs', () => {
-  assert.equal(docsCacheDir('/h', { CLAUDE_PLUGIN_DATA: '/data' }), path.join('/data', 'docs'));
-  assert.equal(docsCacheDir('/h', {}), path.join('/h', '.cache', 'workbench', 'docs'));
+test('docs cache location rule is shared: --cache-dir wins, else CLAUDE_PLUGIN_DATA/docs, else none', () => {
+  assert.equal(docsCacheDir('/given', { CLAUDE_PLUGIN_DATA: '/data' }), '/given');
+  assert.equal(docsCacheDir(null, { CLAUDE_PLUGIN_DATA: '/data' }), path.join('/data', 'docs'));
+  assert.equal(docsCacheDir(null, {}), null);
+  assert.equal(docsCacheDir(undefined, { CLAUDE_PLUGIN_DATA: '' }), null);
+});
+
+test('docs-cache reports info when no cache folder is given', async () => {
+  const f = healthy();
+  const c = get(await runDoctor(f.home, f.cwd, opts(f, { cacheDir: null })), 'docs-cache');
+  assert.equal(c.status, 'info');
+  assert.match(c.message, /--cache-dir/);
+});
+
+test('CLI reads the docs cache from --cache-dir', () => {
+  const f = healthy();
+  const env = { ...process.env, WORKBENCH_HOME: f.home, PATH: f.pathEnv };
+  delete env.CLAUDE_PLUGIN_DATA;
+  const run = (...a) => JSON.parse(spawnSync(process.execPath, [BIN, ...a], { cwd: f.cwd, encoding: 'utf8', env }).stdout);
+  const status = (body) => body.checks.find((c) => c.id === 'docs-cache').status;
+  assert.equal(status(run('--cache-dir', f.docs)), 'ok');
+  assert.equal(status(run()), 'info');
 });
 
 test('always-on-context warns over 8,000 chars (global, project, unscoped rules) and ignores path-scoped rules', async () => {
@@ -221,7 +240,7 @@ test('engines compares the installed claude version against >=2.1.334', async ()
 
 test('docs-cache reports the age of the newest page: info when empty, ok when fresh, warn when old', async () => {
   const f = healthy();
-  const docs = docsCacheDir(f.home, {});
+  const docs = f.docs;
   let c = get(await runDoctor(f.home, f.cwd, opts(f)), 'docs-cache');
   assert.equal(c.status, 'ok');
   putJson(path.join(docs, 'hooks.json'), { fetchedAt: NOW - 20 * 24 * 3600_000 });
@@ -238,10 +257,10 @@ test('docs-cache reports the age of the newest page: info when empty, ok when fr
 test('docs-cache honours CLAUDE_PLUGIN_DATA', async () => {
   const f = healthy();
   const data = tmp('wbdata-');
-  const dir = docsCacheDir(f.home, { CLAUDE_PLUGIN_DATA: data });
+  const dir = path.join(data, 'docs');
   put(path.join(dir, 'hooks.md'), 'x');
   putJson(path.join(dir, 'hooks.json'), { fetchedAt: NOW - 2 * 24 * 3600_000 });
-  const c = get(await runDoctor(f.home, f.cwd, opts(f, { env: { CLAUDE_PLUGIN_DATA: data } })), 'docs-cache');
+  const c = get(await runDoctor(f.home, f.cwd, opts(f, { cacheDir: null, env: { CLAUDE_PLUGIN_DATA: data } })), 'docs-cache');
   assert.equal(c.status, 'ok');
   assert.match(c.message, /2 days/);
 });
@@ -278,7 +297,7 @@ test('ledger warns when a recorded target file is gone', async () => {
 test('missing files give info, not a crash', async () => {
   const home = tmp('wbhome-');
   const cwd = tmp('wbproj-');
-  const r = await runDoctor(home, cwd, { pathEnv: fakePath({ claude: null }), env: {}, now: NOW });
+  const r = await runDoctor(home, cwd, { pathEnv: fakePath({ claude: null }), env: {}, now: NOW, cacheDir: tmp('wbdocs-') });
   assert.deepEqual(r.checks.map((c) => c.id), IDS);
   for (const id of ['always-on-context', 'mcp-count', 'plugin-duplicates', 'lsp-binaries', 'engines', 'docs-cache']) {
     assert.equal(get(r, id).status, 'info', id);
