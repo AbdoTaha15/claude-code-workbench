@@ -220,6 +220,12 @@ test('pressing 2 then 1 switches tabs', async ($, on) => {
     expect(await ui.find({ type: 'Text', text: /Mockups/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /explorer/ })).toBeDefined()
 
+    // 2: Phases.
+    await ui.press({ key: 'tab-phases' })
+    expect(await ui.find({ type: 'Text', text: /Mockups/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /explorer/ })).toBeUndefined()
+
+    // 1: Agents.
     await ui.press({ key: 'tab-agents' })
     expect(await ui.find({ type: 'Text', text: /explorer/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /Mockups/ })).toBeUndefined()
@@ -229,22 +235,21 @@ test('pressing 2 then 1 switches tabs', async ($, on) => {
       'by model: opus $4.25 · sonnet $0.42 · haiku $0.35',
     )
 
-    await ui.press({ key: 'tab-phases' })
-    expect(await ui.find({ type: 'Text', text: /Mockups/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /explorer/ })).toBeUndefined()
-
     await ui.press({ key: 'tab-both' })
     await ui.unmount()
   }
 })
 
-test('the tab Buttons carry hotkeys 1, 2 and 3', async ($, on) => {
+test('the tab Buttons are Agents 1, Phases 2, Both 3, in that order', async ($, on) => {
   mock.clock(on, { now: 100_000 })
   seed(on, { tasks: TASKS, agents: AGENTS, usage: USAGE })
   const ui = await $.ui.mount({ ...PANE(80, 40), surface: 'terminal' })
-  for (const [key, hotkey] of [['tab-phases', '1'], ['tab-agents', '2'], ['tab-both', '3']] as const) {
-    expect((await ui.find({ type: 'Button', key }))?.props.hotkey).toBe(hotkey)
-  }
+  const tabs = (await ui.findAll({ type: 'Button' })).filter((b) => b.key?.startsWith('tab-'))
+  expect(tabs.map((b) => [b.key, b.props.hotkey])).toEqual([
+    ['tab-agents', '1'],
+    ['tab-phases', '2'],
+    ['tab-both', '3'],
+  ])
   await ui.unmount()
 })
 

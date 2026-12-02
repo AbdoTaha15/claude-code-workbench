@@ -309,9 +309,10 @@ export const registerView: Register = (on) => {
 
     return (
       <Box flexDirection="column">
+        {/* Spec §6.3: 1 agents, 2 phases, 3 both; each key is its place in the row. */}
         <Box flexDirection="row" columnGap={2}>
-          {tabButton('phases', 'Phases', '1')}
-          {tabButton('agents', 'Agents', '2')}
+          {tabButton('agents', 'Agents', '1')}
+          {tabButton('phases', 'Phases', '2')}
           {tabButton('both', 'Both', '3')}
         </Box>
         {body}
