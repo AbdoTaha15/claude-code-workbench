@@ -7,20 +7,28 @@ import { join } from 'node:path'
 
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const DEFAULT_PHASE = 'Tasks'
+const LOCK_WAIT_MS = 1500
+const LOCK_STALE_MS = 2000
 const STATUSES = new Set(['pending', 'in_progress', 'completed'])
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const str = (v) => (typeof v === 'string' && v.length > 0 ? v : undefined)
 
 function emptyState() {
-  return { phases: [], current: null, agentsRunning: 0, tasks: [], updatedAt: 0 }
+  return { phases: [], current: null, agentsRunning: 0, agents: [], agentsAnon: 0, tasks: [], updatedAt: 0 }
 }
 
 function loadState(file) {
   try {
     const s = JSON.parse(readFileSync(file, 'utf8'))
     if (isObj(s) && Array.isArray(s.tasks)) {
-      return { ...emptyState(), ...s, tasks: s.tasks.filter(isObj), agentsRunning: Math.max(0, Number(s.agentsRunning) || 0) }
+      return {
+        ...emptyState(),
+        ...s,
+        tasks: s.tasks.filter(isObj),
+        agents: Array.isArray(s.agents) ? s.agents.filter((a) => typeof a === 'string') : [],
+        agentsAnon: Math.max(0, Number(s.agentsAnon) || 0),
+      }
     }
   } catch {}
   return emptyState()
@@ -106,15 +114,19 @@ export function applyEvent(state, input) {
       if (!applyTool(state, input)) return false
       break
     case 'SubagentStart':
-      state.agentsRunning += 1
+      if (str(input.agent_id)) {
+        if (!state.agents.includes(input.agent_id)) state.agents.push(input.agent_id)
+      } else state.agentsAnon += 1
       break
     case 'SubagentStop':
-      state.agentsRunning = Math.max(0, state.agentsRunning - 1)
+      if (str(input.agent_id)) state.agents = state.agents.filter((a) => a !== input.agent_id)
+      else state.agentsAnon = Math.max(0, state.agentsAnon - 1)
       break
     default:
       return false
   }
   derive(state)
+  state.agentsRunning = state.agents.length + state.agentsAnon
   state.updatedAt = Date.now()
   return true
 }
@@ -129,6 +141,41 @@ function sweep(dir, keepName) {
   }
 }
 
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+// Serialise read-modify-write across parallel hook processes with a mkdir lock.
+// Returns false (and does not run fn) if the lock cannot be taken in time.
+function withLock(lockDir, fn) {
+  const deadline = Date.now() + LOCK_WAIT_MS
+  for (;;) {
+    try {
+      mkdirSync(lockDir)
+      break
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err
+      try {
+        if (Date.now() - statSync(lockDir).mtimeMs > LOCK_STALE_MS) {
+          rmSync(lockDir, { recursive: true, force: true })
+          continue
+        }
+      } catch {}
+      if (Date.now() >= deadline) {
+        process.stderr.write('workbench-hq track: state locked, skipping update\n')
+        return false
+      }
+      sleepSync(5 + Math.floor(Math.random() * 10))
+    }
+  }
+  try {
+    fn()
+  } finally {
+    rmSync(lockDir, { recursive: true, force: true })
+  }
+  return true
+}
+
 function main() {
   const dir = process.env.CLAUDE_PLUGIN_DATA
   if (!dir) return
@@ -138,12 +185,15 @@ function main() {
   const name = `state-${sid}.json`
   const file = join(dir, name)
   mkdirSync(dir, { recursive: true })
-  const state = loadState(file)
-  if (!applyEvent(state, input)) return
-  const tmp = `${file}.${process.pid}.tmp`
-  writeFileSync(tmp, JSON.stringify(state))
-  renameSync(tmp, file)
-  sweep(dir, name)
+  if (!['PostToolUse', 'SubagentStart', 'SubagentStop'].includes(input.hook_event_name)) return
+  withLock(`${file}.lock`, () => {
+    const state = loadState(file)
+    if (!applyEvent(state, input)) return
+    const tmp = `${file}.${process.pid}.tmp`
+    writeFileSync(tmp, JSON.stringify(state))
+    renameSync(tmp, file)
+    sweep(dir, name)
+  })
 }
 
 try {

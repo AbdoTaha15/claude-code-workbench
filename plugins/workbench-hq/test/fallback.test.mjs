@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, copyFileSync, utimesSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
@@ -296,4 +296,72 @@ test('write-root writes only when the workbench folder exists', () => {
   assert.equal(readFileSync(join(home, '.claude', 'workbench', 'hq-root'), 'utf8').trim(), '/some/plugin/root')
   assert.deepEqual(readdirSync(join(home, '.claude', 'workbench')), ['hq-root'])
   rmSync(home, { recursive: true, force: true })
+})
+
+// ---- fix round 1: locking and agent_id tracking ----
+const trackAsync = (data, payload) =>
+  new Promise((resolve) => {
+    const c = spawn(process.execPath, [trackScript], { env: env({ CLAUDE_PLUGIN_DATA: data }), stdio: ['pipe', 'pipe', 'pipe'] })
+    let out = ''
+    c.stdout.on('data', (d) => (out += d))
+    c.on('close', (code) => resolve({ code, out }))
+    c.stdin.end(JSON.stringify(payload))
+  })
+
+test('parallel hooks lose no updates', async () => {
+  const data = tmp()
+  const n = 12
+  const creates = await Promise.all(Array.from({ length: n }, (_, i) => trackAsync(data, taskCreate(String(i + 1), `T${i + 1}`))))
+  assert.ok(creates.every((r) => r.code === 0 && r.out === ''))
+  assert.equal(readState(data).tasks.length, n)
+  const starts = await Promise.all(
+    Array.from({ length: n }, (_, i) => trackAsync(data, { session_id: SID, hook_event_name: 'SubagentStart', agent_id: `a${i}`, agent_type: 'Explore' })),
+  )
+  assert.ok(starts.every((r) => r.code === 0))
+  let s = readState(data)
+  assert.equal(s.agentsRunning, n)
+  assert.equal(s.tasks.length, n)
+  // duplicate start does not double count; stop by id removes that agent only
+  await trackAsync(data, { session_id: SID, hook_event_name: 'SubagentStart', agent_id: 'a0' })
+  assert.equal(readState(data).agentsRunning, n)
+  await Promise.all(
+    Array.from({ length: 5 }, (_, i) => trackAsync(data, { session_id: SID, hook_event_name: 'SubagentStop', agent_id: `a${i}` })),
+  )
+  s = readState(data)
+  assert.equal(s.agentsRunning, n - 5)
+  assert.deepEqual(readdirSync(data).sort(), [`state-${SID}.json`])
+})
+
+test('subagent events without agent_id fall back to a counter, never below 0', () => {
+  const data = tmp()
+  const ev = (hook_event_name) => ({ session_id: SID, hook_event_name })
+  track(data, ev('SubagentStop'))
+  track(data, ev('SubagentStart'))
+  track(data, ev('SubagentStart'))
+  assert.equal(readState(data).agentsRunning, 2)
+  track(data, ev('SubagentStop'))
+  track(data, ev('SubagentStop'))
+  track(data, ev('SubagentStop'))
+  assert.equal(readState(data).agentsRunning, 0)
+})
+
+test('a stale lock is broken; a live lock makes the hook give up silently', () => {
+  const data = tmp()
+  const lock = join(data, `state-${SID}.json.lock`)
+  mkdirSync(lock)
+  const old = (Date.now() - 10_000) / 1000
+  utimesSync(lock, old, old)
+  track(data, taskCreate('1', 'x'))
+  assert.equal(readState(data).tasks.length, 1)
+  assert.equal(existsSync(lock), false)
+  // a fresh lock held by someone else: bounded wait, then exit 0 with nothing written
+  const data2 = tmp()
+  mkdirSync(join(data2, `state-${SID}.json.lock`))
+  const t0 = Date.now()
+  const r = spawnSync(process.execPath, [trackScript], { input: JSON.stringify(taskCreate('1', 'x')), env: env({ CLAUDE_PLUGIN_DATA: data2 }), encoding: 'utf8' })
+  assert.equal(r.status, 0)
+  assert.equal(r.stdout, '')
+  assert.ok(Date.now() - t0 < 5000)
+  assert.equal(existsSync(join(data2, `state-${SID}.json`)), false)
+  assert.ok(existsSync(join(data2, `state-${SID}.json.lock`)))
 })
