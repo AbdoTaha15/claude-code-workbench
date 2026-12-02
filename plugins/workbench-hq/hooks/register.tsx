@@ -43,7 +43,7 @@ let isPolling = false
 // hold a list taken before that agent began, so it must not stop the poll.
 let isRearmed = false
 
-// The main loop's effort, which only turn.step tells (Ruling N). Usage writes
+// The main loop's effort, which only turn.step tells. Usage writes
 // keep it: the poll and session.measure know nothing of it.
 const keepEffort = (next: HqUsage, prev: HqUsage): HqUsage =>
   prev.effort !== undefined && next.effort === undefined ? { ...next, effort: prev.effort } : next

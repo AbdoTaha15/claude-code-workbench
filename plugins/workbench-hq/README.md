@@ -35,7 +35,7 @@ Where mods do not run (a managed org that blocks them, `claude -p` hosts that sh
 Opus·high │ ctx 34% │ $5.02 │ 5h 34% · wk 12% │ agents 1● │ P1/2 Mockups 1/2
 ```
 
-The shim finds the plugin through `~/.claude/workbench/hq-root`, which the plugin refreshes at each session start (only if that folder already exists). If the plugin is gone, the target is missing or `node` is not on PATH, the shim (a plain `sh` script) prints nothing and exits 0, so an uninstall never leaves a broken status line. The scripts need Node.js 20 or later.
+The shim finds the plugin through `~/.claude/workbench/hq-root`, which the plugin refreshes at each session start (only if that folder already exists), so the line appears from the session after setup. It runs the renderer `scripts/statusline.mjs` inside the plugin (not a command on your PATH). If the plugin is gone, the target is missing, `node` is not on PATH or the renderer fails, the shim (a plain `sh` script) prints nothing and exits 0, so an uninstall never leaves a broken status line. The scripts need Node.js 20 or later.
 
 ## Where it works
 

@@ -10,7 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const pluginRoot = join(here, '..')
 const trackScript = join(pluginRoot, 'hooks', 'track.mjs')
 const writeRootScript = join(pluginRoot, 'hooks', 'write-root.mjs')
-const statuslineScript = join(pluginRoot, 'bin', 'statusline.mjs')
+const statuslineScript = join(pluginRoot, 'scripts', 'statusline.mjs')
 const shimScript = join(pluginRoot, 'assets', 'statusline.sh')
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'wb-hq-'))
@@ -254,18 +254,18 @@ test('shim prints nothing when the target is missing', () => {
 
 test('shim prints nothing when node is not on PATH', () => {
   const root = tmp()
-  mkdirSync(join(root, 'bin'))
-  writeFileSync(join(root, 'bin', 'statusline.mjs'), 'console.log("ran")')
+  mkdirSync(join(root, 'scripts'))
+  writeFileSync(join(root, 'scripts', 'statusline.mjs'), 'console.log("ran")')
   const { home, copy } = shimSetup(root)
   const r = runShim(copy, home, tmp())
   assert.equal(r.status, 0)
   assert.equal(r.stdout, '')
 })
 
-test('shim execs node on the plugin script, passing stdin through, from any location', () => {
+test('shim runs node on the plugin script, passing stdin through, from any location', () => {
   const root = tmp()
-  mkdirSync(join(root, 'bin'))
-  writeFileSync(join(root, 'bin', 'statusline.mjs'), 'let b="";process.stdin.on("data",d=>b+=d).on("end",()=>console.log("got "+b))')
+  mkdirSync(join(root, 'scripts'))
+  writeFileSync(join(root, 'scripts', 'statusline.mjs'), 'let b="";process.stdin.on("data",d=>b+=d).on("end",()=>console.log("got "+b))')
   const { home, copy } = shimSetup(root)
   const r = runShim(copy, home, dirname(process.execPath))
   assert.equal(r.stdout, 'got {"session_id":"s"}\n')
@@ -275,6 +275,24 @@ test('shim execs node on the plugin script, passing stdin through, from any loca
   writeFileSync(join(other, '.claude', 'workbench', 'hq-root'), root)
   const r2 = runShim(copy, tmp(), dirname(process.execPath), { WORKBENCH_HOME: other })
   assert.equal(r2.stdout, 'got {"session_id":"s"}\n')
+})
+
+test('shim prints nothing and exits 0 when the renderer fails', () => {
+  const root = tmp()
+  mkdirSync(join(root, 'scripts'))
+  writeFileSync(join(root, 'scripts', 'statusline.mjs'), 'console.error("boom"); process.exit(3)')
+  const { home, copy } = shimSetup(root)
+  const r = runShim(copy, home, dirname(process.execPath))
+  assert.equal(r.status, 0)
+  assert.equal(r.stdout, '')
+  assert.equal(r.stderr, '')
+})
+
+test('the renderer is not a user command: no bin/ folder, the shim runs scripts/statusline.mjs without exec', () => {
+  assert.equal(existsSync(join(pluginRoot, 'bin')), false)
+  const shim = readFileSync(shimScript, 'utf8')
+  assert.match(shim, /^node "\$root\/scripts\/statusline\.mjs" 2>\/dev\/null \|\| exit 0$/m)
+  assert.doesNotMatch(shim, /\bexec\b/)
 })
 
 test('write-root writes only when the workbench folder exists', () => {

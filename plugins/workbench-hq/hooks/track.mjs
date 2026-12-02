@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Classic-hook fallback for workbench-hq: folds task and agent events into
-// $CLAUDE_PLUGIN_DATA/state-<session_id>.json, which bin/statusline.mjs renders.
+// $CLAUDE_PLUGIN_DATA/state-<session_id>.json, which scripts/statusline.mjs renders.
 // Never breaks a session: any problem exits 0 with nothing on stdout.
 import { readFileSync, writeFileSync, renameSync, mkdirSync, readdirSync, statSync, rmSync } from 'node:fs'
 import { join } from 'node:path'

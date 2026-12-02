@@ -1,4 +1,4 @@
-// The HQ mod's data model and its state contract. Task 10 draws from these.
+// The HQ mod's data model and its state contract. The pane and band draw from these.
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed'
 
