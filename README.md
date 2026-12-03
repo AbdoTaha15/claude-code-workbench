@@ -14,20 +14,18 @@ Marketplace name: `workbench`. One bundle and four plugins:
 
 ## Install
 
-Replace `<owner>` with the account that hosts the repository.
-
 **Terminal** (also the terminal inside JetBrains IDEs and any IDE):
 
 ```
-/plugin marketplace add <owner>/claude-code-workbench
+/plugin marketplace add AbdoTaha15/claude-code-workbench
 /plugin install workbench-suite@workbench
 ```
 
-The same thing from a shell: `claude plugin marketplace add <owner>/claude-code-workbench`, then `claude plugin install workbench-suite@workbench`.
+The same thing from a shell: `claude plugin marketplace add AbdoTaha15/claude-code-workbench`, then `claude plugin install workbench-suite@workbench`.
 
-**Claude Desktop (Code tab, local session):** click + next to the prompt box, open Plugins (Add plugins, or Browse plugins), add the marketplace `<owner>/claude-code-workbench`, and install `workbench-suite`. The same two terminal commands also work in a shell.
+**Claude Desktop (Code tab, local session):** click + next to the prompt box, open Plugins (Add plugins, or Browse plugins), add the marketplace `AbdoTaha15/claude-code-workbench`, and install `workbench-suite`. The same two terminal commands also work in a shell.
 
-**VS Code extension:** type `/plugins` in the prompt box, add the marketplace `<owner>/claude-code-workbench` in the Marketplaces tab, then install `workbench-suite` from the Plugins tab.
+**VS Code extension:** type `/plugins` in the prompt box, add the marketplace `AbdoTaha15/claude-code-workbench` in the Marketplaces tab, then install `workbench-suite` from the Plugins tab.
 
 **JetBrains:** open the IDE's terminal and use the terminal lines above.
 

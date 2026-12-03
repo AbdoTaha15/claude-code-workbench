@@ -6,7 +6,7 @@ Setup for all checks: use a scratch folder that is a git repo. If you don't want
 
 ## Install and load
 
-- [ ] Fresh interactive first run: `/plugin marketplace add <owner>/claude-code-workbench`, then `/plugin install workbench-suite@workbench`. Check that `superpowers@claude-plugins-official` installs too. A non-interactive temp HOME did not have `claude-plugins-official` registered, so the bundle failed to load ("Dependency superpowers@claude-plugins-official is not installed"). Confirm the first interactive run adds that marketplace by itself; if it does not, the README's "add the official marketplace first" step is required, not optional.
+- [ ] Fresh interactive first run: `/plugin marketplace add AbdoTaha15/claude-code-workbench`, then `/plugin install workbench-suite@workbench`. Check that `superpowers@claude-plugins-official` installs too. A non-interactive temp HOME did not have `claude-plugins-official` registered, so the bundle failed to load ("Dependency superpowers@claude-plugins-official is not installed"). Confirm the first interactive run adds that marketplace by itself; if it does not, the README's "add the official marketplace first" step is required, not optional.
 - [ ] `/plugin` shows `workbench`, `workbench-hq`, `workbench-memory` and `andrej-karpathy-skills` enabled and no load errors; the Errors tab is empty.
 - [ ] Mods are loaded: start a session and check the plugin's entry in `/plugin` shows the workbench, workbench-hq and workbench-memory modules as loaded (not blocked, not unsupported). Doctor does not report mod status in 0.1 (see CHANGELOG, Known gaps).
 - [ ] Existing Karpathy install: on a machine that already has `andrej-karpathy-skills` from its own marketplace, install the bundle, then run `/workbench:doctor`: `plugin-duplicates` warns and its fix uninstalls the other copy, keeping `andrej-karpathy-skills@workbench`. Check the bundle installs the pinned commit.
@@ -82,4 +82,4 @@ Do these on each surface: terminal (also an 80-column terminal), Desktop Code ta
 
 ## Before publishing
 
-- [ ] Choose the account and repo name, replace `<owner>` in the README and this file, add `author` and an icon to the plugin manifests if wanted, then push.
+- [ ] Add `author` and an icon to the plugin manifests if wanted.
