@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Use when the user wants to set up workbench or asks what it can configure - code-intelligence plugins, the status line, safety deny rules, model routing, CodeGraph and Graphify, per-area memory. Walks through each step, shows the exact changes, and applies only what the user approves.
+description: Use when the user wants to set up workbench or asks what it can configure - code-intelligence plugins, the Karpathy guideline skills, the status line, safety deny rules, model routing, CodeGraph and Graphify, per-area memory. Walks through each step, shows the exact changes, and applies only what the user approves.
 ---
 
 # Workbench setup
@@ -22,12 +22,13 @@ If a plan has no writes and no commands, tell the user what the notes say and go
 ## Order
 
 1. `lsp` - suggests official language-server plugins for the languages in the current project (`--cwd` defaults to the current folder). Commands are `claude plugin install <plugin>@claude-plugins-official`. A language whose server binary is missing only gets a note; tell the user what to install and to run setup again.
-2. `statusline` - needs the workbench-hq plugin. Run it without `--hq-root`: it finds the installed `workbench-hq@workbench` itself (from `~/.claude/plugins/installed_plugins.json`). Pass `--hq-root <dir>` only to use a different copy, for example one loaded with `--plugin-dir`. If it reports "install workbench-hq first", tell the user to install it and skip. Tell the user the status line appears from their next session.
+2. `karpathy` - installs the Karpathy coding-guidelines skills from their author's marketplace. It writes no files; the plan is a list of commands (add the `karpathy-skills` marketplace by its https address when it is missing, install `andrej-karpathy-skills@karpathy-skills`, and uninstall an old `andrej-karpathy-skills@workbench` copy if there is one). Show them and ask once. If a note says a copy is already installed, tell the user and move on without asking.
+3. `statusline` - needs the workbench-hq plugin. Run it without `--hq-root`: it finds the installed `workbench-hq@workbench` itself (from `~/.claude/plugins/installed_plugins.json`). Pass `--hq-root <dir>` only to use a different copy, for example one loaded with `--plugin-dir`. If it reports "install workbench-hq first", tell the user to install it and skip. Tell the user the status line appears from their next session.
    If the plan's notes say a `statusLine` already exists, show it and say applying replaces it (undo restores it). Ask explicitly about replacing it; on no, skip.
-3. `deny-rules` - adds deny rules to `~/.claude/settings.json` (secret files and destructive git commands). Existing rules are kept. Show the rules before asking.
-4. Routing - there is no script. Show the current values: Explore `${user_config.model_explore}`, general-purpose `${user_config.model_general}`, Plan `${user_config.model_plan}`. Tell the user they can change them in Claude Code with `/plugin`, then workbench, then configure (or the gear in the VS Code extension). These settings are Claude Code's own prompt, so do not edit them yourself.
-5. `intel` - installs CodeGraph and Graphify and then the `workbench-intel` plugin. It writes no files; the plan is a list of commands. Show them all and ask once. If a note says CodeGraph is already registered by its own installer, tell the user that Claude Code uses that entry and ignores the plugin's identical `codegraph` server, so there is one connection and nothing to remove; installing `workbench-intel` still adds Graphify.
-6. `memory-scaffold` - only if the user asks for it. It needs `--areas a,b` (top-level folders of the git repository) and `--cwd` inside that repository. Ask which areas, run the plan, show the files, ask. Existing files are never overwritten; relay any "Skipped" note.
+4. `deny-rules` - adds deny rules to `~/.claude/settings.json` (secret files and destructive git commands). Existing rules are kept. Show the rules before asking.
+5. Routing - there is no script. Show the current values: Explore `${user_config.model_explore}`, general-purpose `${user_config.model_general}`, Plan `${user_config.model_plan}`. Tell the user they can change them in Claude Code with `/plugin`, then workbench, then configure (or the gear in the VS Code extension). These settings are Claude Code's own prompt, so do not edit them yourself.
+6. `intel` - installs CodeGraph and Graphify and then the `workbench-intel` plugin. It writes no files; the plan is a list of commands. Show them all and ask once. If a note says CodeGraph is already registered by its own installer, tell the user that Claude Code uses that entry and ignores the plugin's identical `codegraph` server, so there is one connection and nothing to remove; installing `workbench-intel` still adds Graphify.
+7. `memory-scaffold` - only if the user asks for it. It needs `--areas a,b` (top-level folders of the git repository) and `--cwd` inside that repository. Ask which areas, run the plan, show the files, ask. Existing files are never overwritten; relay any "Skipped" note.
 
 ## At the end
 

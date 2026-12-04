@@ -5,13 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { recordAndWriteJson, recordAndWriteFile } from '../lib/ledger.mjs';
 import * as lsp from '../lib/steps/lsp.mjs';
+import * as karpathy from '../lib/steps/karpathy.mjs';
 import * as statusline from '../lib/steps/statusline.mjs';
 import * as denyRules from '../lib/steps/deny-rules.mjs';
 import * as intel from '../lib/steps/intel.mjs';
 import * as memoryScaffold from '../lib/steps/memory-scaffold.mjs';
 
-const STEPS = { lsp, statusline, 'deny-rules': denyRules, intel, 'memory-scaffold': memoryScaffold };
-const usage = 'usage: workbench-setup <lsp|statusline|deny-rules|intel|memory-scaffold> [--apply] [--cwd <dir>] [--hq-root <dir>] [--areas <a,b>]';
+const STEPS = { lsp, karpathy, statusline, 'deny-rules': denyRules, intel, 'memory-scaffold': memoryScaffold };
+const usage = 'usage: workbench-setup <lsp|karpathy|statusline|deny-rules|intel|memory-scaffold> [--apply] [--cwd <dir>] [--hq-root <dir>] [--areas <a,b>]';
 
 const argv = process.argv.slice(2);
 const flag = (name) => {

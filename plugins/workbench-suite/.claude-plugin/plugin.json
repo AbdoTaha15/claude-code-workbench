@@ -1,8 +1,8 @@
 {
   "name": "workbench-suite",
-  "version": "0.1.0",
-  "description": "Bundle: installs the workbench core, HQ, memory, Karpathy skills and Superpowers.",
+  "version": "0.2.0",
+  "description": "Bundle: installs the workbench core, HQ, memory and Superpowers.",
   "license": "MIT",
   "engines": { "claude-code": ">=2.1.334" },
-  "dependencies": ["workbench", "workbench-hq", "workbench-memory", "andrej-karpathy-skills", "superpowers@claude-plugins-official"]
+  "dependencies": ["workbench", "workbench-hq", "workbench-memory", "superpowers@claude-plugins-official"]
 }

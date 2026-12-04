@@ -400,6 +400,20 @@ test('plugin-duplicates keeps the @workbench copy and suggests uninstalling the 
   assert.equal(c.fix, 'claude plugin uninstall workbench-memory@a-fork ; claude plugin uninstall workbench-memory@another');
 });
 
+test('plugin-duplicates keeps the author copy of the Karpathy skills, not an old @workbench one', async () => {
+  const f = healthy();
+  putJson(path.join(f.home, '.claude', 'plugins', 'installed_plugins.json'), {
+    version: 2,
+    plugins: {
+      'andrej-karpathy-skills@workbench': [{ scope: 'user' }],
+      'andrej-karpathy-skills@karpathy-skills': [{ scope: 'user' }],
+    },
+  });
+  const c = get(await runDoctor(f.home, f.cwd, opts(f)), 'plugin-duplicates');
+  assert.equal(c.status, 'warn');
+  assert.equal(c.fix, 'claude plugin uninstall andrej-karpathy-skills@workbench');
+});
+
 test('mcp-count says plugin-provided servers and connectors are not counted', async () => {
   const f = healthy();
   assert.match(get(await runDoctor(f.home, f.cwd, opts(f)), 'mcp-count').message, /\(plugin-provided servers and connectors not counted\)/);

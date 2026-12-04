@@ -208,6 +208,50 @@ test('intel installs missing tools, preferring uv over pipx', () => {
   assert.equal(run(home, ['intel'], fakePath('pipx')).out.commands[1], 'pipx install "graphifyy[mcp]"');
 });
 
+const KARPATHY_ADD = 'claude plugin marketplace add https://github.com/forrestchang/andrej-karpathy-skills.git';
+const KARPATHY_INSTALL = 'claude plugin install andrej-karpathy-skills@karpathy-skills';
+const installedPlugins = (home, ids) =>
+  put(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: Object.fromEntries(ids.map((id) => [id, [{ scope: 'user' }]])) }));
+const knownMarkets = (home, names) =>
+  put(path.join(home, '.claude', 'plugins', 'known_marketplaces.json'), JSON.stringify(Object.fromEntries(names.map((n) => [n, { source: { source: 'github', repo: 'x/y' } }]))));
+
+test('karpathy on a clean machine adds the author marketplace over https, then installs from it', () => {
+  const home = tmp('wbhome-');
+  const { out } = run(home, ['karpathy']);
+  assert.deepEqual(out.writes, []);
+  assert.deepEqual(out.commands, [KARPATHY_ADD, KARPATHY_INSTALL]);
+});
+
+test('karpathy skips adding the marketplace when it is already known', () => {
+  const home = tmp('wbhome-');
+  knownMarkets(home, ['claude-plugins-official', 'karpathy-skills']);
+  assert.deepEqual(run(home, ['karpathy']).out.commands, [KARPATHY_INSTALL]);
+});
+
+test('karpathy does nothing when the skills are installed from any other marketplace', () => {
+  for (const id of ['andrej-karpathy-skills@karpathy-skills', 'andrej-karpathy-skills@some-fork']) {
+    const home = tmp('wbhome-');
+    installedPlugins(home, ['workbench@workbench', id]);
+    const { out } = run(home, ['karpathy']);
+    assert.deepEqual(out.commands, [], id);
+    assert.ok(out.notes.some((n) => n.includes(id) && /already installed/.test(n)), JSON.stringify(out.notes));
+  }
+});
+
+test('karpathy moves an old @workbench copy to the author marketplace', () => {
+  const home = tmp('wbhome-');
+  installedPlugins(home, ['andrej-karpathy-skills@workbench']);
+  const { out } = run(home, ['karpathy']);
+  assert.deepEqual(out.commands, [KARPATHY_ADD, KARPATHY_INSTALL, 'claude plugin uninstall andrej-karpathy-skills@workbench']);
+  assert.ok(out.notes.some((n) => /no longer lists/.test(n)), JSON.stringify(out.notes));
+});
+
+test('karpathy treats an unreadable installed_plugins.json as nothing installed', () => {
+  const home = tmp('wbhome-');
+  put(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), '{ not json');
+  assert.deepEqual(run(home, ['karpathy']).out.commands, [KARPATHY_ADD, KARPATHY_INSTALL]);
+});
+
 test('memory-scaffold refuses outside a git repo', () => {
   const home = tmp('wbhome-');
   const dir = tmp('wbnogit-');

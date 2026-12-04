@@ -207,9 +207,16 @@ function checkPluginDuplicates(home) {
   }
   const dups = [...byName].filter(([, m]) => m.length > 1);
   if (dups.length === 0) return ok(id, 'No plugin is installed from two marketplaces.');
-  // Keep the copy from this marketplace when there is one; otherwise keep the first and drop the rest.
-  const extras = (markets) => (markets.includes(OURS) ? markets.filter((m) => m !== OURS) : markets.slice(1));
-  const fixes = dups.flatMap(([name, markets]) => extras(markets).map((m) => `claude plugin uninstall ${name}@${m}`));
+  // Keep this marketplace's copy of its own plugins. For anything else (such as the Karpathy skills
+  // that workbench 0.1.0 re-listed), drop this marketplace's copy first, then any copy after the first.
+  const extras = (name, markets) => {
+    if (markets.includes(OURS)) {
+      if (name.startsWith('workbench')) return markets.filter((m) => m !== OURS);
+      return [OURS, ...markets.filter((m) => m !== OURS).slice(1)];
+    }
+    return markets.slice(1);
+  };
+  const fixes = dups.flatMap(([name, markets]) => extras(name, markets).map((m) => `claude plugin uninstall ${name}@${m}`));
   return warn(
     id,
     `Installed from more than one marketplace: ${dups.map(([n, m]) => `${n} (${m.join(', ')})`).join('; ')}.`,

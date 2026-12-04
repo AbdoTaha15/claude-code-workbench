@@ -21,19 +21,16 @@ test('lists the five local plugins by relative path', () => {
   }
 });
 
-test('lists karpathy skills from an https git url, so installs need no GitHub SSH key', () => {
-  const e = m.plugins.find((p) => p.name === 'andrej-karpathy-skills');
-  assert.ok(e);
-  assert.equal(e.source.source, 'url');
-  assert.equal(e.source.url, 'https://github.com/forrestchang/andrej-karpathy-skills.git');
-  assert.match(e.source.sha, /^[0-9a-f]{40}$/, 'pinned to a full commit SHA');
+test('no longer lists the Karpathy skills and records the removal', () => {
+  assert.equal(m.plugins.find((p) => p.name === 'andrej-karpathy-skills'), undefined);
+  assert.deepEqual(m.renames, { 'andrej-karpathy-skills': null });
 });
 
-test('bundle depends on core, hq, memory, karpathy and superpowers, not intel', () => {
+test('bundle depends on core, hq, memory and superpowers, not intel or karpathy', () => {
   const b = readJson('plugins/workbench-suite/.claude-plugin/plugin.json');
   assert.deepEqual(
     [...b.dependencies].sort(),
-    ['workbench', 'workbench-hq', 'workbench-memory', 'andrej-karpathy-skills', 'superpowers@claude-plugins-official'].sort(),
+    ['workbench', 'workbench-hq', 'workbench-memory', 'superpowers@claude-plugins-official'].sort(),
   );
 });
 

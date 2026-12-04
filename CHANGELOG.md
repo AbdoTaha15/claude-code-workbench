@@ -2,11 +2,14 @@
 
 Each plugin is versioned on its own and tagged `<plugin>--v<semver>`. All five start at 0.1.0.
 
-## Unreleased
+## 0.2.0 (`workbench`, `workbench-suite`)
 
-### Marketplace
+### Karpathy skills move to a setup step
 
-- `andrej-karpathy-skills` is now listed with an `https://` git URL instead of a `github` source, still pinned to the same commit. Installing the bundle from `/plugin` no longer fails with `Permission denied (publickey)` on machines without a GitHub SSH key.
+- The bundle no longer depends on `andrej-karpathy-skills`, and the workbench marketplace no longer lists it (`renames` records the removal). Installing the bundle next to an existing install from the author's marketplace used to add a second copy with the same name, and the bundle needed that copy to stay.
+- New `/workbench:setup` step `karpathy`: does nothing when any copy is installed; otherwise adds the author's `karpathy-skills` marketplace by its `https://` address, so no GitHub SSH key is needed, and installs `andrej-karpathy-skills@karpathy-skills`. It replaces a copy left from 0.1.0.
+- `/workbench:doctor` `plugin-duplicates` keeps this marketplace's copy only for the workbench plugins; for any other plugin it suggests removing this marketplace's copy.
+- Before this change, the 0.1.0 entry was switched from a `github` source to an `https://` URL, because installs from `/plugin` failed with `Permission denied (publickey)` on machines without a GitHub SSH key.
 
 ## 0.1.0
 
