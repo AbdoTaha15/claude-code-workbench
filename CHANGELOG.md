@@ -2,6 +2,12 @@
 
 Each plugin is versioned on its own and tagged `<plugin>--v<semver>`. All five start at 0.1.0.
 
+## Unreleased
+
+### Marketplace
+
+- `andrej-karpathy-skills` is now listed with an `https://` git URL instead of a `github` source, still pinned to the same commit. Installing the bundle from `/plugin` no longer fails with `Permission denied (publickey)` on machines without a GitHub SSH key.
+
 ## 0.1.0
 
 First release of the `workbench-suite` bundle and the plugins `workbench`, `workbench-hq`, `workbench-memory` and `workbench-intel`.
