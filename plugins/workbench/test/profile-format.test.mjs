@@ -2,18 +2,18 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { REDACTED, redactPlan, redactResult, countChanges, formatPlan, formatReport } from '../lib/profile/format.mjs';
 
-const mcpItem = { section: 'mcpServers', id: 'mcpServers:s', action: 'add', ops: [{ kind: 'claude', args: ['mcp', 'add-json', 's', '{"env":{"K":"topsecret"}}', '-s', 'user'], inverse: ['mcp', 'remove', 's', '-s', 'user'] }] };
+const mcpItem = { section: 'mcpServers', id: 'mcpServers:s', action: 'add', ops: [{ kind: 'claude', args: ['mcp', 'add-json', 's', '-', '-s', 'user'], input: '{"env":{"K":"topsecret"}}', inverse: ['mcp', 'remove', 's', '-s', 'user'] }] };
 const envItem = { section: 'settings', id: 'settings:/env/K', action: 'update', ops: [{ kind: 'json', file: '/h/settings.json', pointer: '/env/K', value: 'new', mode: 'set' }], replaces: [{ path: '/env/K', from: 'old', to: 'new' }] };
 const helperItem = { section: 'settings', id: 'settings:/apiKeyHelper', action: 'update', ops: [], replaces: [{ path: '/apiKeyHelper', from: 'a', to: 'b' }] };
 const modelItem = { section: 'settings', id: 'settings:/model', action: 'update', ops: [], replaces: [{ path: '/model', from: 'sonnet', to: 'opus' }] };
 
-test('redactPlan hides add-json args, /env values and /apiKeyHelper, and keeps the rest', () => {
+test('redactPlan hides the add-json stdin, /env values and /apiKeyHelper, and keeps the rest', () => {
   const plan = { items: [mcpItem, envItem, helperItem, modelItem], updateChecks: [{ args: ['update'] }] };
   const before = JSON.stringify(plan);
   const r = redactPlan(plan);
   assert.equal(JSON.stringify(plan), before, 'input is not changed');
-  assert.equal(r.items[0].ops[0].args[3], REDACTED);
-  assert.deepEqual(r.items[0].ops[0].args.slice(0, 3), ['mcp', 'add-json', 's']);
+  assert.equal(r.items[0].ops[0].input, REDACTED);
+  assert.deepEqual(r.items[0].ops[0].args, ['mcp', 'add-json', 's', '-', '-s', 'user']);
   assert.deepEqual(r.items[1].replaces[0], { path: '/env/K', from: REDACTED, to: REDACTED });
   assert.equal(r.items[1].ops[0].value, REDACTED);
   assert.deepEqual(r.items[2].replaces[0], { path: '/apiKeyHelper', from: REDACTED, to: REDACTED });
@@ -63,12 +63,17 @@ test('formatReport shows counts, failures with the restore note, and update chec
   const out = formatReport({
     applied: [modelItem],
     skipped: [{ section: 'connectors', id: 'connectors:x', action: 'skip', reason: 'sign in', ops: [] }],
-    failed: [{ item: mcpItem, error: 'boom\nsecond line', restored: true }, { item: { ...mcpItem, id: 'mcpServers:t' }, error: 'bad' }],
+    failed: [
+      { item: mcpItem, error: 'boom\nsecond line', restored: true },
+      { item: { ...mcpItem, id: 'mcpServers:t' }, error: 'bad' },
+      { item: { ...mcpItem, id: 'mcpServers:u' }, error: 'gone', restored: false },
+    ],
     checks: [{ args: ['update'], ok: true }, { args: ['plugin', 'update', 'p'], ok: false, error: 'nope' }],
   });
-  assert.match(out, /Applied: 1, skipped: 1, failed: 2/);
+  assert.match(out, /Applied: 1, skipped: 1, failed: 3/);
   assert.match(out, /mcpServers:s: boom \(restored the previous server\)/);
   assert.match(out, /mcpServers:t: bad\n/);
+  assert.match(out, /mcpServers:u: gone \(the previous server was removed and could not be put back; add it again by hand\)/);
   assert.doesNotMatch(out, /second line/);
   assert.match(out, /sign in/);
   assert.match(out, /Update checks: 1 ok, 1 failed/);

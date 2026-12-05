@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runClaude, quoteForCmd } from '../lib/profile/claude.mjs';
-import { recordCommand, recordStep, recordStepEntry, removeStepEntries, loadProfileLedger, removeEntry } from '../lib/profile/profile-ledger.mjs';
+import { runClaude, quoteForCmd, claudeSpawn, findOnPath } from '../lib/profile/claude.mjs';
+import { recordCommand, recordStep, loadProfileLedger, removeEntry } from '../lib/profile/profile-ledger.mjs';
 import { LedgerError, workbenchDir } from '../lib/ledger.mjs';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
@@ -53,6 +53,46 @@ test('runClaude honours WORKBENCH_CLAUDE_BIN and does not use a shell', () => {
   assert.deepEqual(JSON.parse(fs.readFileSync(log, 'utf8')), ['mcp', 'remove', 'a;touch pwned', '-s', 'user']);
 });
 
+test('runClaude passes input on stdin: mcp add-json reads its JSON from "-"', () => {
+  const dir = tmp();
+  const log = path.join(dir, 'stdin');
+  const json = JSON.stringify({ command: 'x', env: { K: 'v "q" %P%' } });
+  const r = runClaude(['mcp', 'add-json', 's', '-', '-s', 'user'], { bin: FAKE, env: { ...process.env, FAKE_CLAUDE_STDIN_LOG: log }, input: json });
+  assert.equal(r.ok, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(log, 'utf8')), { args: ['mcp', 'add-json', 's', '-', '-s', 'user'], stdin: json });
+});
+
+test('Windows lookup goes in PATH order over .com, .exe, .bat, .cmd; only a .cmd or .bat runs through cmd.exe', () => {
+  const pa = tmp();
+  const pb = tmp();
+  fs.writeFileSync(path.join(pa, 'claude.exe'), '');
+  fs.writeFileSync(path.join(pb, 'claude.cmd'), '@echo off\n');
+  const env = (...dirs) => ({ PATH: dirs.join(path.delimiter) });
+  // a leftover npm shim later on PATH must not win over a native claude.exe earlier on PATH
+  assert.equal(findOnPath('claude', env(pa, pb)), path.join(pa, 'claude.exe'));
+  assert.equal(findOnPath('claude', env(pb, pa)), path.join(pb, 'claude.cmd'));
+  assert.equal(findOnPath('claude', env(tmp())), null);
+  fs.writeFileSync(path.join(pa, 'claude.com'), '');
+  assert.equal(findOnPath('claude', env(pa)), path.join(pa, 'claude.com'));
+  assert.equal(findOnPath('claude', { Path: pb }), path.join(pb, 'claude.cmd'));
+  assert.equal(findOnPath(path.join(pb, 'claude'), {}), path.join(pb, 'claude.cmd'));
+  assert.equal(findOnPath('C:\\x\\fake.mjs', {}), 'C:\\x\\fake.mjs');
+
+  const exe = claudeSpawn(['mcp', 'list'], { bin: 'claude', env: env(pa, pb), platform: 'win32' });
+  assert.deepEqual([exe.file, exe.args, exe.opts.windowsVerbatimArguments], [path.join(pa, 'claude.com'), ['mcp', 'list'], undefined]);
+  const json = '{"env":{"K":"a \\"b\\" %c%"}}';
+  const shim = claudeSpawn(['mcp', 'add-json', 's', '-', '-s', 'user'], { bin: 'claude', env: env(pb, pa), platform: 'win32', input: json });
+  assert.equal(shim.file, 'cmd.exe');
+  assert.deepEqual(shim.args, ['/d', '/s', '/c', `"${path.join(pb, 'claude.cmd')} mcp add-json s - -s user"`]);
+  assert.equal(shim.opts.windowsVerbatimArguments, true);
+  assert.equal(shim.opts.input, json);
+  assert.equal(shim.opts.shell, false);
+  const linux = claudeSpawn(['mcp', 'list'], { bin: 'claude', env: env(pb), platform: 'linux' });
+  assert.deepEqual([linux.file, linux.args], ['claude', ['mcp', 'list']]);
+  assert.throws(() => claudeSpawn(['hello'], { bin: 'claude', env: env(pb), platform: 'win32' }), /refused: not a claude subcommand/);
+  assert.throws(() => claudeSpawn(['mcp', 'remove', '50%'], { bin: 'claude', env: env(pb), platform: 'win32' }), /refused: argument cannot be passed safely/);
+});
+
 test('quoteForCmd quotes spaces and cmd metacharacters', () => {
   assert.equal(quoteForCmd(['plugin', 'list']), 'plugin list');
   assert.equal(quoteForCmd(['mcp', 'add-json', 'n', '{a: b c}']), 'mcp add-json n "{a: b c}"');
@@ -67,7 +107,7 @@ test('quoteForCmd refuses arguments cmd.exe cannot carry safely', () => {
 
 test('profile ledger round-trips an entry with mode 0600', async () => {
   const h = tmp();
-  assert.deepEqual(await loadProfileLedger(h), { version: 1, entries: [], workbenchSteps: [], stepEntries: [] });
+  assert.deepEqual(await loadProfileLedger(h), { version: 1, entries: [], workbenchSteps: [] });
   const e = { id: 'plugin:a@b', section: 'plugins', step: 'profile:plugins', command: ['plugin', 'install', 'a@b'], inverse: ['plugin', 'uninstall', 'a@b'] };
   await recordCommand(h, e);
   const l = await loadProfileLedger(h);
@@ -103,35 +143,13 @@ test('recordStep appends a step once', async () => {
   assert.equal(JSON.parse(fs.readFileSync(ledgerFile(h), 'utf8')).version, 1);
 });
 
-test('recordStepEntry is unique by kind, step, file and pointer; file entries store a null pointer', async () => {
-  const h = tmp();
-  const a = { kind: 'json', step: 'deny-rules', file: '/f/settings.json', pointer: '/permissions/deny' };
-  await recordStepEntry(h, a);
-  await recordStepEntry(h, a);
-  await recordStepEntry(h, { ...a, pointer: '/permissions/ask' });
-  await recordStepEntry(h, { kind: 'file', step: 'statusline', file: '/f/statusline.sh', pointer: undefined });
-  assert.deepEqual((await loadProfileLedger(h)).stepEntries, [a, { ...a, pointer: '/permissions/ask' }, { kind: 'file', step: 'statusline', file: '/f/statusline.sh', pointer: null }]);
-});
-
-test('removeStepEntries forgets identities and the step names nothing uses any more', async () => {
-  const h = tmp();
-  const a = { kind: 'json', step: 'deny-rules', file: '/f/s.json', pointer: '/p' };
-  const b = { kind: 'file', step: 'statusline', file: '/f/sl.sh', pointer: null };
-  await recordStep(h, 'deny-rules');
-  await recordStep(h, 'statusline');
-  await recordStepEntry(h, a);
-  await recordStepEntry(h, b);
-  await removeStepEntries(h, [a]);
-  const l = await loadProfileLedger(h);
-  assert.deepEqual(l.stepEntries, [b]);
-  assert.deepEqual(l.workbenchSteps, ['statusline']);
-});
-
-test('a ledger with a bad stepEntries is corrupt', async () => {
+test('an old stepEntries key is read and ignored, and dropped on the next save', async () => {
   const h = tmp();
   fs.mkdirSync(workbenchDir(h), { recursive: true });
-  fs.writeFileSync(ledgerFile(h), JSON.stringify({ version: 1, entries: [], stepEntries: [{ kind: 'json' }] }));
-  await assert.rejects(loadProfileLedger(h), LedgerError);
+  fs.writeFileSync(ledgerFile(h), JSON.stringify({ version: 1, entries: [], workbenchSteps: ['deny-rules'], stepEntries: [{ kind: 'json' }] }));
+  assert.deepEqual(await loadProfileLedger(h), { version: 1, entries: [], workbenchSteps: ['deny-rules'] });
+  await recordStep(h, 'statusline');
+  assert.equal('stepEntries' in JSON.parse(fs.readFileSync(ledgerFile(h), 'utf8')), false);
 });
 
 test('a corrupt profile ledger throws LedgerError', async () => {

@@ -78,16 +78,18 @@ test('an unset secret skips the server and names the variable', () => {
   assert.deepEqual(items[0].ops, []);
 });
 
-test('a set secret is resolved into the op and absent from replaces', () => {
+test('a set secret is checked but its ${NAME} placeholder is what gets stored (R9); it is absent from replaces', () => {
   const secret = 's3cret-value';
   const env = { TOKEN: secret };
   const profile = { version: 1, mcpServers: { s: { type: 'http', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer ${TOKEN}' } } } };
   const added = planProfile(profile, emptyState, { ...ctx, env }).items[0];
   assert.equal(added.action, 'add');
   const [op] = added.ops;
-  assert.deepEqual(op.args.slice(0, 3), ['mcp', 'add-json', 's']);
-  assert.deepEqual(op.args.slice(4), ['-s', 'user']);
-  assert.equal(JSON.parse(op.args[3]).headers.Authorization, `Bearer ${secret}`);
+  // the JSON goes on stdin (`-`), never into the argument list
+  assert.deepEqual(op.args, ['mcp', 'add-json', 's', '-', '-s', 'user']);
+  // Claude Code expands ${NAME} in user-scope MCP config when it starts, so the secret stays off disk
+  assert.equal(JSON.parse(op.input).headers.Authorization, 'Bearer ${TOKEN}');
+  assert.ok(!JSON.stringify(added).includes(secret));
   assert.deepEqual(op.inverse, ['mcp', 'remove', 's', '-s', 'user']);
 
   const state = { ...emptyState, mcpServers: { s: { type: 'http', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer old-value' } } } };
@@ -98,17 +100,20 @@ test('a set secret is resolved into the op and absent from replaces', () => {
     [['mcp', 'remove'], null],
     [['mcp', 'add-json'], null],
   ]);
+  assert.ok(!JSON.stringify(updated).includes(secret));
   const { ops, ...rest } = updated;
-  assert.ok(!JSON.stringify(rest).includes(secret));
   assert.ok(!JSON.stringify(rest).includes('old-value'));
 });
 
 test('an MCP server already stored the same way is present', () => {
   const profile = { version: 1, mcpServers: { s: { command: 'x', env: { K: '${TOKEN}' } } } };
   // claude mcp add-json stores stdio servers with a type and empty defaults
-  const state = { ...emptyState, mcpServers: { s: { type: 'stdio', command: 'x', args: [], env: { K: 'v' } } } };
+  const state = { ...emptyState, mcpServers: { s: { type: 'stdio', command: 'x', args: [], env: { K: '${TOKEN}' } } } };
   const { items } = planProfile(profile, state, { ...ctx, env: { TOKEN: 'v' } });
   assert.deepEqual(actions(items), [['mcpServers:s', 'present']]);
+  // a server stored with the resolved value (an older run) differs from the placeholder: it is updated
+  const resolved = { ...emptyState, mcpServers: { s: { type: 'stdio', command: 'x', args: [], env: { K: 'v' } } } };
+  assert.deepEqual(actions(planProfile(profile, resolved, { ...ctx, env: { TOKEN: 'v' } }).items), [['mcpServers:s', 'update']]);
 });
 
 test('connectors are skipped with directions', () => {

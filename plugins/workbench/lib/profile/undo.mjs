@@ -1,7 +1,7 @@
 // Undo what a profile apply recorded: inverse `claude` commands (profile ledger, newest first), then the file and
 // settings changes in the setup ledger that the profile made. Entries /workbench:setup recorded itself stay.
 import { runClaude } from './claude.mjs';
-import { loadProfileLedger, removeEntry, removeStepEntries, sameIdentity } from './profile-ledger.mjs';
+import { loadProfileLedger, pruneSteps, removeEntry } from './profile-ledger.mjs';
 import { undoAll } from '../ledger.mjs';
 
 export const NOT_UNDONE = 'Not undone: Claude Code and plugin version updates, Node installs, PATH entries, shell lines, global tools.';
@@ -12,8 +12,8 @@ const claudeLine = (args) => `claude ${args.join(' ')}`;
 /** What undo would do. Nothing is changed. A corrupt ledger throws LedgerError. */
 export async function planUndo(home) {
   const pl = await loadProfileLedger(home);
-  // an entry is the profile's when its step says so, or when a profile-applied workbench step wrote exactly it
-  const only = (e) => (typeof e.step === 'string' && e.step.startsWith('profile:')) || pl.stepEntries.some((i) => sameIdentity(i, e));
+  // an entry is the profile's when its step says so, or when a profile-applied workbench step wrote it (its mark)
+  const only = (e) => e.step.startsWith('profile:') || e.origin === 'profile';
   const { plan } = await undoAll(home, { apply: false, only });
   return { commands: pl.entries.filter((e) => e.inverse).reverse(), changes: plan, only };
 }
@@ -52,9 +52,12 @@ export async function runUndo(p, { home, env = process.env, bin } = {}) {
   for (const e of u.reverted) res.reverted.push(describeChange(e));
   for (const s of u.skipped) res.skipped.push({ what: describeChange(s.entry), reason: firstLine(s.reason) ?? 'could not be reverted' });
   res.warnings.push(...u.warnings);
-  // forget the step records of what is gone; a skipped entry keeps its record so a re-run still finds it
-  const gone = u.reverted.filter((e) => !u.skipped.some((s) => sameIdentity(s.entry, e)));
-  await removeStepEntries(home, gone);
+  // forget the step names nothing of the profile's uses any more; a skipped entry keeps its name
+  try {
+    await pruneSteps(home);
+  } catch (err) {
+    res.warnings.push(`could not update the profile ledger: ${err.message}`);
+  }
   return res;
 }
 

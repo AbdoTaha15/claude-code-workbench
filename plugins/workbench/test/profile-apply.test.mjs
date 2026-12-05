@@ -67,7 +67,7 @@ test('happy path: every section applies in order and both ledgers record it', as
     [
       ['marketplaces:' + URL_, 'marketplaces', ADD, ['plugin', 'marketplace', 'remove', 'r', '--scope', 'user']],
       ['plugins:p@r', 'plugins', ['plugin', 'install', 'p@r', '-s', 'user', '-y'], ['plugin', 'uninstall', 'p@r', '-s', 'user']],
-      ['mcpServers:s', 'mcpServers', ['mcp', 'add-json', 's', '<redacted>', '-s', 'user'], ['mcp', 'remove', 's', '-s', 'user']],
+      ['mcpServers:s', 'mcpServers', ['mcp', 'add-json', 's', '-', '-s', 'user'], ['mcp', 'remove', 's', '-s', 'user']],
     ],
   );
 
@@ -102,7 +102,8 @@ test('Review Focus 4: a run straight after a successful run plans no changes, on
   // what the real claude would have written
   put(path.join(home, '.claude', 'plugins', 'known_marketplaces.json'), { r: { source: { source: 'github', repo: 'o/r' } } });
   put(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'p@r': [{ scope: 'user', installPath: 'x' }] } });
-  put(path.join(home, '.claude.json'), { mcpServers: { s: { type: 'stdio', command: 'x', args: [], env: { K: 's3cret' } } } });
+  // the ${NAME} placeholder is stored, not the value (R9)
+  put(path.join(home, '.claude.json'), { mcpServers: { s: { type: 'stdio', command: 'x', args: [], env: { K: '${TOKEN}' } } } });
 
   const again = planProfile(profile, readState(home), ctx);
   assert.deepEqual(again.items.filter((i) => i.action !== 'present'), []);
@@ -118,7 +119,8 @@ test('Review Focus 4: a run straight after a successful run plans no changes, on
 test('Review Focus 3: a set secret appears in neither ledger nor the result, even when the add fails', async () => {
   const { home, profile, ctx, env } = setup();
   const plan = planProfile(profile, readState(home), ctx);
-  assert.ok(JSON.stringify(plan).includes('s3cret')); // the op does carry it
+  // the placeholder is stored, so not even the op carries the value; it is only checked to be set
+  assert.ok(!JSON.stringify(plan).includes('s3cret'));
   const r = await applyPlan(plan, { home, env: env(), runNode: okNode });
   assert.ok(!fs.readFileSync(setupLedger(home), 'utf8').includes('s3cret'));
   assert.ok(!fs.readFileSync(profileLedger(home), 'utf8').includes('s3cret'));
@@ -126,8 +128,10 @@ test('Review Focus 3: a set secret appears in neither ledger nor the result, eve
 
   const { home: h2, profile: p2, ctx: c2, env: e2 } = setup();
   const plan2 = planProfile(p2, readState(h2), c2);
-  const addJson = plan2.items.find((i) => i.id === 'mcpServers:s').ops[0].args;
-  const r2 = await applyPlan(plan2, { home: h2, env: e2({ FAKE_CLAUDE_FAIL: JSON.stringify({ [addJson.join(' ')]: 2 }) }), runNode: okNode });
+  const addOp = plan2.items.find((i) => i.id === 'mcpServers:s').ops[0];
+  // the fake matches with the stdin text in place of "-"
+  const key = [...addOp.args.slice(0, 3), addOp.input, ...addOp.args.slice(4)].join(' ');
+  const r2 = await applyPlan(plan2, { home: h2, env: e2({ FAKE_CLAUDE_FAIL: JSON.stringify({ [key]: 2 }) }), runNode: okNode });
   assert.deepEqual(r2.failed.map((f) => f.item.id), ['mcpServers:s']);
   assert.ok(!JSON.stringify(r2).includes('s3cret'));
   assert.ok(!fs.readFileSync(profileLedger(h2), 'utf8').includes('s3cret'));
@@ -170,13 +174,11 @@ test('a workbench step is planned again at apply time: preview ops ignored, writ
   assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).x, 1);
   assert.ok(fs.statSync(script).mode & 0o100);
   const sl = JSON.parse(fs.readFileSync(setupLedger(home), 'utf8'));
-  assert.deepEqual(sl.entries.map((e) => e.step), ['fake', 'fake']);
+  // the profile's mark sits on the setup-ledger entry itself, written in the same atomic write
+  assert.deepEqual(sl.entries.map((e) => [e.kind, e.step, e.origin]), [['json', 'fake', 'profile'], ['file', 'fake', 'profile']]);
   const pl = await loadProfileLedger(home);
   assert.deepEqual(pl.workbenchSteps, ['fake']);
-  assert.deepEqual(pl.stepEntries, [
-    { kind: 'json', step: 'fake', file: settings, pointer: '/x' },
-    { kind: 'file', step: 'fake', file: script, pointer: null },
-  ]);
+  assert.equal('stepEntries' in pl, false);
   assert.deepEqual(pl.entries.map((e) => [e.id, e.section, e.step, e.command, e.inverse]), [
     ['workbench:fake', 'workbench', 'fake', ['plugin', 'install', 'q@m'], ['plugin', 'uninstall', 'q@m', '-s', 'user']],
   ]);
@@ -193,11 +195,11 @@ test('a workbench step whose writes are all no-ops records neither the step nor 
   const item = { section: 'workbench', id: 'workbench:noop', action: 'add', ops: [{ kind: 'step', step: 'noop' }] };
   const r = await applyPlan({ items: [item], updateChecks: [] }, { home, env: env(), runNode: okNode, steps });
   assert.deepEqual(r.failed, []);
-  const pl = await loadProfileLedger(home);
-  assert.deepEqual([pl.workbenchSteps, pl.stepEntries], [[], []]);
+  assert.deepEqual((await loadProfileLedger(home)).workbenchSteps, []);
+  assert.equal(fs.existsSync(setupLedger(home)), false);
 });
 
-test('only the writes that changed something are recorded as step entries', async () => {
+test('only the writes that changed something are recorded, each marked origin profile', async () => {
   const { home, env } = setup();
   const settings = path.join(home, '.claude', 'settings.json');
   put(settings, { x: 1 });
@@ -216,9 +218,9 @@ test('only the writes that changed something are recorded as step entries', asyn
   };
   const item = { section: 'workbench', id: 'workbench:mixed', action: 'add', ops: [{ kind: 'step', step: 'mixed' }] };
   await applyPlan({ items: [item], updateChecks: [] }, { home, env: env(), runNode: okNode, steps });
-  const pl = await loadProfileLedger(home);
-  assert.deepEqual(pl.stepEntries, [{ kind: 'json', step: 'mixed', file: settings, pointer: '/y' }]);
-  assert.deepEqual(pl.workbenchSteps, ['mixed']);
+  const sl = JSON.parse(fs.readFileSync(setupLedger(home), 'utf8'));
+  assert.deepEqual(sl.entries.map((e) => [e.step, e.pointer, e.origin]), [['mixed', '/y', 'profile']]);
+  assert.deepEqual((await loadProfileLedger(home)).workbenchSteps, ['mixed']);
 });
 
 test('a workbench step with nothing left to run at apply time is skipped with its first note', async () => {
@@ -286,11 +288,17 @@ test('a failed MCP update re-adds the old server config; no secret anywhere', as
   const plan = planProfile({ version: 1, mcpServers: profile.mcpServers }, readState(home), ctx);
   const item = plan.items[0];
   assert.equal(item.action, 'update');
-  const newAdd = item.ops[1].args;
-  const oldAdd = ['mcp', 'add-json', 's', JSON.stringify(old), '-s', 'user'];
+  const ADD_JSON = ['mcp', 'add-json', 's', '-', '-s', 'user'];
+  assert.deepEqual(item.ops[1].args, ADD_JSON);
+  const newJson = item.ops[1].input;
+  const oldJson = JSON.stringify(old);
+  // the fake matches FAKE_CLAUDE_FAIL with the stdin text in place of "-"
+  const key = (json) => `mcp add-json s ${json} -s user`;
+  const stdinLog = path.join(tmp('wbapply-stdin-'), 'log');
 
-  const r = await applyPlan(plan, { home, env: env({ FAKE_CLAUDE_FAIL: JSON.stringify({ [newAdd.join(' ')]: 1 }) }), runNode: okNode });
-  assert.deepEqual(readLog(log), [['mcp', 'remove', 's', '-s', 'user'], newAdd, oldAdd, ['update']]);
+  const r = await applyPlan(plan, { home, env: env({ FAKE_CLAUDE_FAIL: JSON.stringify({ [key(newJson)]: 1 }), FAKE_CLAUDE_STDIN_LOG: stdinLog }), runNode: okNode });
+  assert.deepEqual(readLog(log), [['mcp', 'remove', 's', '-s', 'user'], ADD_JSON, ADD_JSON, ['update']]);
+  assert.deepEqual(readLog(stdinLog).map((l) => l.stdin), [newJson, oldJson]);
   assert.equal(r.failed.length, 1);
   assert.equal(r.failed[0].restored, true);
   assert.equal(r.failed[0].error, 'fake claude: failing');
@@ -302,7 +310,7 @@ test('a failed MCP update re-adds the old server config; no secret anywhere', as
   const h2 = setup();
   put(path.join(h2.home, '.claude.json'), { mcpServers: { s: old } });
   const plan2 = planProfile({ version: 1, mcpServers: profile.mcpServers }, readState(h2.home), h2.ctx);
-  const fail = { [plan2.items[0].ops[1].args.join(' ')]: 1, [oldAdd.join(' ')]: 1 };
+  const fail = { [key(plan2.items[0].ops[1].input)]: 1, [key(oldJson)]: 1 };
   const r2 = await applyPlan(plan2, { home: h2.home, env: h2.env({ FAKE_CLAUDE_FAIL: JSON.stringify(fail) }), runNode: okNode });
   assert.equal(r2.failed[0].restored, false);
   assert.ok(!JSON.stringify(r2).includes('0ldsecret'));
@@ -331,8 +339,24 @@ test('runNode on Windows runs a .cmd shim through cmd.exe, safely quoted; a real
   assert.throws(() => nodeSpawn(['npm', 'i', '%PATH%'], { platform: 'win32', env }), /refused/);
 
   put(path.join(dir, 'npm.exe'), '');
-  assert.deepEqual(nodeSpawn(['npm', 'i'], { platform: 'win32', env }).file, 'npm');
+  assert.deepEqual(nodeSpawn(['npm', 'i'], { platform: 'win32', env }).file, path.join(dir, 'npm.exe'));
   const plain = nodeSpawn(['uv', 'tool'], { platform: 'linux', env });
   assert.deepEqual([plain.file, plain.args, plain.opts.windowsVerbatimArguments, plain.opts.maxBuffer], ['uv', ['tool'], undefined, 16 * 1024 * 1024]);
   assert.equal(nodeSpawn(['fnm', 'install'], { platform: 'win32', env }).file, 'fnm');
+});
+
+test('an MCP update whose add could not be spawned fails before the remove runs: the old server stays', async () => {
+  const { home, ctx, log, env } = setup();
+  const name = 'odd%name';
+  put(path.join(home, '.claude.json'), { mcpServers: { [name]: { command: 'old' } } });
+  const plan = planProfile({ version: 1, mcpServers: { [name]: { command: 'new' } } }, readState(home), ctx);
+  assert.equal(plan.items[0].action, 'update');
+  // a claude found only as a .cmd shim: cmd.exe cannot carry the "%", so the item is refused before anything runs
+  const shim = path.join(tmp('wbapply-shim-'), 'claude.cmd');
+  put(shim, '@echo off\n');
+  const r = await applyPlan(plan, { home, env: env(), bin: shim, platform: 'win32', runNode: okNode });
+  assert.equal(r.failed.length, 1);
+  assert.match(r.failed[0].error, /refused: argument cannot be passed safely through cmd.exe/);
+  assert.equal(r.failed[0].restored, undefined);
+  assert.deepEqual(readLog(log), []);
 });

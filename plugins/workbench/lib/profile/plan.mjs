@@ -1,5 +1,5 @@
 // Plans a profile against the machine's state: returns items and their ops; performs nothing and runs nothing.
-// The profile is already validated and merged for this OS. Resolved secrets appear only inside op args.
+// The profile is already validated and merged for this OS. Resolved secrets appear only in an op's `input` (stdin).
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -11,8 +11,10 @@ import * as statusline from '../steps/statusline.mjs';
 import * as denyRules from '../steps/deny-rules.mjs';
 import * as intel from '../steps/intel.mjs';
 
-// Spec 5.7: store the resolved ${NAME} value (as `claude mcp add` does) rather than the placeholder. Flip to store placeholders.
-export const STORE_RESOLVED_SECRETS = true;
+// Spec 5.7, ruling R9: Claude Code expands ${NAME} in a user-scope MCP server entry of ~/.claude.json when it starts
+// (public MCP docs), so the placeholder is stored and the secret stays off disk. The variable is still checked here:
+// a server whose variable is not set is skipped. Set to true to store the resolved value instead.
+export const STORE_RESOLVED_SECRETS = false;
 
 export const STEPS = { karpathy, statusline, 'deny-rules': denyRules, intel };
 const CONNECTOR_REASON = 'add this connector in claude.ai Settings → Connectors, then sign in with /mcp';
@@ -111,15 +113,17 @@ function planMcpServers(profile, state, ctx) {
     const { resolved, missing } = resolveServer(config, ctx.env);
     if (missing.length) return item('mcpServers', name, 'skip', [], { reason: missing.map((n) => `${n} is not set`).join('; ') });
     const stored = STORE_RESOLVED_SECRETS ? resolved : config;
-    const addJson = ['mcp', 'add-json', name, JSON.stringify(stored), '-s', 'user'];
+    // the JSON goes on stdin: out of the process argument list, and no cmd.exe quoting on Windows
+    const addJson = ['mcp', 'add-json', name, '-', '-s', 'user'];
+    const input = JSON.stringify(stored);
     const remove = ['mcp', 'remove', name, '-s', 'user'];
     const have = Object.hasOwn(state.mcpServers, name) ? state.mcpServers[name] : undefined;
-    if (have === undefined) return item('mcpServers', name, 'add', [{ kind: 'claude', args: addJson, inverse: remove }]);
+    if (have === undefined) return item('mcpServers', name, 'add', [{ kind: 'claude', args: addJson, input, inverse: remove }]);
     const haveObj = isObj(have) ? have : {};
     const keys = [...new Set([...Object.keys(stored), ...Object.keys(haveObj)])];
     const differ = keys.filter((k) => (k in stored ? !isDeepStrictEqual(haveObj[k], stored[k]) : !isDefault(k, haveObj[k])));
     if (!differ.length) return item('mcpServers', name, 'present');
-    const ops = [{ kind: 'claude', args: remove, inverse: null }, { kind: 'claude', args: addJson, inverse: null }];
+    const ops = [{ kind: 'claude', args: remove, inverse: null }, { kind: 'claude', args: addJson, input, inverse: null }];
     return item('mcpServers', name, 'update', ops, { replaces: differ.map((k) => ({ path: k })) });
   });
 }

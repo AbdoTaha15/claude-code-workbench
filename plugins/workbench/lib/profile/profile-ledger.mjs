@@ -2,16 +2,12 @@
 // Records commands (and their inverses) only; never a secret value.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { LedgerError, workbenchDir, atomicWrite } from '../ledger.mjs';
+import { LedgerError, workbenchDir, atomicWrite, loadLedger } from '../ledger.mjs';
 
 const ledgerPath = (home) => path.join(workbenchDir(home), 'profile-ledger.json');
 const strings = (a) => Array.isArray(a) && a.every((x) => typeof x === 'string');
-
-// A setup-ledger entry written by a workbench step of a profile: { kind, step, file, pointer }; pointer is null for files.
-const validIdentity = (x) =>
-  x !== null && typeof x === 'object' && (x.kind === 'json' || x.kind === 'file') && typeof x.step === 'string' && typeof x.file === 'string' && (x.kind === 'json' ? typeof x.pointer === 'string' : x.pointer === null);
-const identity = ({ kind, step, file, pointer }) => ({ kind, step, file, pointer: kind === 'json' ? pointer : null });
-export const sameIdentity = (a, b) => a.kind === b.kind && a.step === b.step && a.file === b.file && (a.pointer ?? null) === (b.pointer ?? null);
+// The setup-ledger entries a profile's workbench step wrote carry `origin: 'profile'` themselves (ledger.mjs). An
+// older `stepEntries` key here is read and ignored, and dropped on the next save.
 
 function validate(l) {
   const bad = (m) => {
@@ -19,7 +15,6 @@ function validate(l) {
   };
   if (l === null || typeof l !== 'object' || l.version !== 1 || !Array.isArray(l.entries)) bad('unexpected shape');
   if ('workbenchSteps' in l && !strings(l.workbenchSteps)) bad('workbenchSteps is not a list of names');
-  if ('stepEntries' in l && !(Array.isArray(l.stepEntries) && l.stepEntries.every(validIdentity))) bad('stepEntries is not a list of entry identities');
   l.entries.forEach((e, i) => {
     if (e === null || typeof e !== 'object') bad(`entry ${i} is not an object`);
     if (typeof e.id !== 'string' || typeof e.section !== 'string') bad(`entry ${i} has no id or section`);
@@ -36,7 +31,7 @@ export async function loadProfileLedger(home) {
   try {
     raw = await fs.readFile(ledgerPath(home), 'utf8');
   } catch (e) {
-    if (e?.code === 'ENOENT') return { version: 1, entries: [], workbenchSteps: [], stepEntries: [] };
+    if (e?.code === 'ENOENT') return { version: 1, entries: [], workbenchSteps: [] };
     throw e;
   }
   let parsed;
@@ -46,7 +41,7 @@ export async function loadProfileLedger(home) {
     throw new LedgerError(`profile ledger is corrupt: ${e.message}`);
   }
   validate(parsed);
-  return { version: 1, entries: parsed.entries, workbenchSteps: parsed.workbenchSteps ?? [], stepEntries: parsed.stepEntries ?? [] };
+  return { version: 1, entries: parsed.entries, workbenchSteps: parsed.workbenchSteps ?? [] };
 }
 
 const save = (home, l) => atomicWrite(ledgerPath(home), JSON.stringify(l, null, 2) + '\n', 0o600);
@@ -75,21 +70,13 @@ export async function recordStep(home, step) {
   await save(home, l);
 }
 
-/** Note that a profile's workbench step wrote this setup-ledger entry, so undo may revert it. Unique by all four fields. */
-export async function recordStepEntry(home, entry) {
-  const id = identity(entry);
+/** Keep a step name only while a setup-ledger entry marked `origin: 'profile'` or a command entry still uses it. */
+export async function pruneSteps(home) {
   const l = await loadProfileLedger(home);
-  if (l.stepEntries.some((x) => sameIdentity(x, id))) return;
-  l.stepEntries.push(id);
-  validate(l);
-  await save(home, l);
-}
-
-/** Forget these identities; then forget each step name that no remaining step entry or command entry uses. */
-export async function removeStepEntries(home, identities) {
-  const l = await loadProfileLedger(home);
-  l.stepEntries = l.stepEntries.filter((x) => !identities.some((i) => sameIdentity(x, i)));
-  const used = new Set([...l.stepEntries.map((x) => x.step), ...l.entries.map((e) => e.step)]);
-  l.workbenchSteps = l.workbenchSteps.filter((s) => used.has(s));
+  const setup = await loadLedger(home);
+  const used = new Set([...setup.entries.filter((e) => e.origin === 'profile').map((e) => e.step), ...l.entries.map((e) => e.step)]);
+  const kept = l.workbenchSteps.filter((s) => used.has(s));
+  if (kept.length === l.workbenchSteps.length) return;
+  l.workbenchSteps = kept;
   await save(home, l);
 }

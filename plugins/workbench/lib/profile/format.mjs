@@ -1,13 +1,12 @@
 // Turns a plan or an apply report into text for the owner, and hides secrets first. Pure; no I/O.
-// Secrets can sit in an `mcp add-json` argument and in settings that hold credentials (`env`, `apiKeyHelper`).
+// Secrets can sit in an `mcp add-json` op's stdin (`input`) and in settings that hold credentials (`env`, `apiKeyHelper`).
 
 export const REDACTED = '<redacted>';
 
 const isSecretPath = (p) => typeof p === 'string' && (p === '/env' || p === '/apiKeyHelper' || p.startsWith('/env/'));
-const isAddJson = (args) => Array.isArray(args) && args[0] === 'mcp' && args[1] === 'add-json' && args.length > 3;
 
 function redactOp(op) {
-  if (op.kind === 'claude' && isAddJson(op.args)) return { ...op, args: [...op.args.slice(0, 3), REDACTED, ...op.args.slice(4)] };
+  if (op.kind === 'claude' && op.input !== undefined) return { ...op, input: REDACTED };
   if (op.kind === 'json' && isSecretPath(op.pointer)) return { ...op, value: REDACTED };
   return op;
 }
@@ -93,7 +92,9 @@ export function formatReport(result) {
   const lines = [`Applied: ${r.applied.length}, skipped: ${r.skipped.length}, failed: ${r.failed.length}`];
   for (const it of r.applied) lines.push(...itemLines(it, 'applied'));
   for (const it of r.skipped) lines.push(...itemLines(it, 'skipped'));
-  for (const f of r.failed) lines.push(`  failed  ${f.item.id}: ${firstLine(f.error)}${f.restored ? ' (restored the previous server)' : ''}`);
+  const restore = (f) =>
+    f.restored === true ? ' (restored the previous server)' : f.restored === false ? ' (the previous server was removed and could not be put back; add it again by hand)' : '';
+  for (const f of r.failed) lines.push(`  failed  ${f.item.id}: ${firstLine(f.error)}${restore(f)}`);
   const bad = r.checks.filter((c) => !c.ok);
   lines.push('', `Update checks: ${r.checks.length - bad.length} ok, ${bad.length} failed`);
   for (const c of bad) lines.push(`  failed  ${c.args.join(' ')}: ${firstLine(c.error)}`);

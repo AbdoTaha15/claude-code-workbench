@@ -7,8 +7,12 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { validateProfile } from '../lib/profile/schema.mjs';
 import { applyPlan } from '../lib/profile/apply.mjs';
-import { recordAndWriteJson } from '../lib/ledger.mjs';
+import { recordAndWriteFile, recordAndWriteJson, undoAll } from '../lib/ledger.mjs';
 import { loadProfileLedger } from '../lib/profile/profile-ledger.mjs';
+import { planProfile } from '../lib/profile/plan.mjs';
+import { readState } from '../lib/profile/state.mjs';
+import * as denyRules from '../lib/steps/deny-rules.mjs';
+import * as statusline from '../lib/steps/statusline.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/workbench-profile', import.meta.url));
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
@@ -352,7 +356,7 @@ test('undo leaves an entry /workbench:setup recorded for a step name the profile
     },
   };
   const item = { section: 'workbench', id: 'workbench:deny-rules', action: 'add', ops: [{ kind: 'step', step: 'deny-rules' }] };
-  const res = await applyPlan({ items: [item], updateChecks: [] }, { home, env: process.env, steps, runNode: () => ({ status: 0 }) });
+  const res = await applyPlan({ items: [item], updateChecks: [] }, { home, env: { ...process.env, WORKBENCH_CLAUDE_BIN: FAKE }, steps, runNode: () => ({ status: 0 }) });
   assert.deepEqual(res.failed, []);
   assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')).permissions, { deny: ['Bash(rm -rf *)'], ask: ['Bash(git push *)'] });
 
@@ -361,8 +365,95 @@ test('undo leaves an entry /workbench:setup recorded for a step name the profile
   assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')).permissions, { deny: ['Bash(rm -rf *)'] });
   const sl = JSON.parse(fs.readFileSync(setupLedgerOf(home), 'utf8'));
   assert.deepEqual(sl.entries.map((e) => [e.step, e.pointer]), [['deny-rules', '/permissions/deny']]);
-  const pl = await loadProfileLedger(home);
-  assert.deepEqual([pl.stepEntries, pl.workbenchSteps], [[], []]);
+  assert.deepEqual((await loadProfileLedger(home)).workbenchSteps, []);
+});
+
+// ---- undo and /workbench:setup on the same machine (the setup ledger is shared) ----
+
+const SETUP_ENV = { ...process.env, WORKBENCH_CLAUDE_BIN: FAKE };
+const planCtx = (home) => ({ home, profileRoot: home, env: {}, nodeManager: null, nodeDefaultMajor: null, pathEnv: '' });
+/** What /workbench:setup does for a step: each write through the setup ledger under the step's name, no origin. */
+async function setupStep(home, mod) {
+  for (const w of mod.plan({ home }).writes) {
+    if (w.kind === 'file') await recordAndWriteFile(home, { step: mod.plan({ home }).step, file: w.file, content: w.value, executable: !!w.executable });
+    else await recordAndWriteJson(home, { step: mod.plan({ home }).step, file: w.file, pointer: w.pointer, value: w.value, mode: w.mode });
+  }
+}
+const applyProfile = async (home, profile) => {
+  const res = await applyPlan(planProfile(profile, readState(home), planCtx(home)), { home, env: SETUP_ENV, runNode: () => ({ status: 0 }) });
+  assert.deepEqual(res.failed, []);
+  return res;
+};
+const denyOf = (home) => JSON.parse(fs.readFileSync(settingsOf(home), 'utf8')).permissions?.deny;
+
+test('I1 A: setup added the deny rules, the owner removed two, the profile put them back: undo removes only those two', async () => {
+  const { home, run } = setup();
+  put(settingsOf(home), { permissions: { deny: ['Mine(x)'] } });
+  await setupStep(home, denyRules);
+  const all = denyOf(home);
+  const removed = all.filter((r) => r !== 'Mine(x)').slice(0, 2);
+  put(settingsOf(home), { permissions: { deny: all.filter((r) => !removed.includes(r)) } });
+  await applyProfile(home, { version: 1, workbench: ['deny-rules'] });
+  assert.deepEqual(denyOf(home).slice().sort(), all.slice().sort());
+
+  const dry = run(['undo', '--dry-run', '--json']);
+  assert.equal(JSON.parse(dry.stdout).changes.length, 1);
+  const r = run(['undo', '--yes']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(denyOf(home), all.filter((x) => !removed.includes(x)));
+  const sl = JSON.parse(fs.readFileSync(setupLedgerOf(home), 'utf8'));
+  assert.deepEqual(sl.entries.map((e) => [e.step, e.origin]), [['deny-rules', undefined]]);
+  assert.deepEqual((await loadProfileLedger(home)).workbenchSteps, []);
+});
+
+test('I1 B: profile applied deny-rules, plain /workbench:undo, then setup added them again: profile undo leaves them', async () => {
+  const { home, run } = setup();
+  put(settingsOf(home), { model: 'x' });
+  await applyProfile(home, { version: 1, workbench: ['deny-rules'] });
+  await undoAll(home, { apply: true }); // plain /workbench:undo
+  await setupStep(home, denyRules); // /workbench:setup
+  const rules = denyOf(home);
+  assert.ok(rules.length > 0);
+  const r = run(['undo', '--yes']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Nothing to undo\./);
+  assert.deepEqual(denyOf(home), rules);
+  assert.equal(JSON.parse(fs.readFileSync(setupLedgerOf(home), 'utf8')).entries.length, 1);
+});
+
+test('I1 C: setup installed the status line, the script changed, the profile rewrote it: undo puts back the old script only', async () => {
+  const { home, run } = setup();
+  const hq = tmp('wbprof-hq-');
+  put(path.join(hq, 'assets', 'statusline.sh'), '#!/bin/sh\necho v1\n');
+  put(path.join(home, '.claude', 'plugins', 'installed_plugins.json'), { plugins: { 'workbench-hq@workbench': [{ scope: 'user', installPath: hq }] } });
+  await setupStep(home, statusline);
+  const script = path.join(wbDir(home), 'statusline.sh');
+  const statusLine = JSON.parse(fs.readFileSync(settingsOf(home), 'utf8')).statusLine;
+  fs.writeFileSync(path.join(hq, 'assets', 'statusline.sh'), '#!/bin/sh\necho v2\n'); // a workbench-hq update
+  await applyProfile(home, { version: 1, workbench: ['statusline'] });
+  assert.equal(fs.readFileSync(script, 'utf8'), '#!/bin/sh\necho v2\n');
+
+  const r = run(['undo', '--yes']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(fs.readFileSync(script, 'utf8'), '#!/bin/sh\necho v1\n');
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsOf(home), 'utf8')).statusLine, statusLine);
+  const sl = JSON.parse(fs.readFileSync(setupLedgerOf(home), 'utf8'));
+  assert.deepEqual(sl.entries.map((e) => [e.kind, e.step, e.origin]), [['file', 'statusline', undefined], ['json', 'statusline', undefined]]);
+});
+
+test('after undo a step name stays in workbenchSteps only while a marked entry or a command entry uses it', async () => {
+  const { home, run } = setup();
+  put(settingsOf(home), { model: 'x' });
+  await applyProfile(home, { version: 1, workbench: ['deny-rules'] });
+  assert.deepEqual((await loadProfileLedger(home)).workbenchSteps, ['deny-rules']);
+  // the owner edits the file so the entry cannot be reverted: the name stays with it
+  const s = JSON.parse(fs.readFileSync(settingsOf(home), 'utf8'));
+  fs.writeFileSync(settingsOf(home), '{ not json');
+  assert.equal(run(['undo', '--yes']).status, 1);
+  assert.deepEqual((await loadProfileLedger(home)).workbenchSteps, ['deny-rules']);
+  fs.writeFileSync(settingsOf(home), JSON.stringify(s));
+  assert.equal(run(['undo', '--yes']).status, 0);
+  assert.deepEqual((await loadProfileLedger(home)).workbenchSteps, []);
 });
 
 test('a failing inverse is reported and kept, the rest still undoes, exit 1', async () => {
