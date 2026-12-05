@@ -68,7 +68,7 @@ These are on PATH while the plugin is enabled (`bin/`): `workbench-docs [--cache
 
 ## Profiles
 
-A profile is one JSON file that describes a user-wide Claude Code setup. The [bootstrap command](../../README.md#set-up-a-new-machine) applies one on a new machine; `workbench-profile` is the program behind it. Every key is optional, and an unknown key is an error, which catches typos.
+A profile is one JSON file that describes a user-wide Claude Code setup. The [bootstrap command](../../README.md#set-up-a-new-machine) applies one on a new machine; `workbench-profile` is the program behind it. Every key except `version` is optional, and an unknown key is an error, which catches typos.
 
 ```json
 {
@@ -93,7 +93,7 @@ A profile is one JSON file that describes a user-wide Claude Code setup. The [bo
 | `marketplaces` | Marketplace sources, added user-wide. HTTPS URLs only. |
 | `plugins` | `name@marketplace` ids, installed user-wide. |
 | `mcpServers` | User-scope MCP servers, in the shape Claude Code uses. `${NAME}` in `env` or `headers` is read from the environment. |
-| `connectors` | claude.ai connectors to add. You sign in to each one in `/mcp`. |
+| `connectors` | claude.ai connectors, listed as a reminder only. The program never adds one: each shows in the plan as `skip`. Add it yourself in claude.ai Settings → Connectors, then sign in with `/mcp`. |
 | `skills` | Folders inside the profile repo, each copied to `~/.claude/skills/<folder name>/`. |
 | `settings` | Keys merged into `~/.claude/settings.json`. Objects merge key by key, arrays get missing values added, any other value is set. |
 | `workbench` | User-wide setup steps to run: `karpathy`, `statusline`, `deny-rules`, `intel`. `lsp` and `memory-scaffold` are per project and are refused. |
@@ -105,7 +105,7 @@ A profile is one JSON file that describes a user-wide Claude Code setup. The [bo
 
 **Secrets.** Write a secret as `${NAME}`. If that variable is not set, the MCP server is skipped and the plan names the variable. Secret values are never printed, logged, written to a profile or recorded in a ledger.
 
-**Export.** `/workbench:profile export [file]` (or `workbench-profile export --out <file>`) writes this machine's user-wide setup as a profile. It drops settings that hold a path from this machine and says so, turns MCP `env` and header values into `${NAME}` placeholders, and never exports `env`, `apiKeyHelper`, `hooks`, `statusLine` or `permissions.allow`. Skill folders are listed, not copied: copy them into your profile repo yourself. Read the file before you share it.
+**Export.** `/workbench:profile export [file]` (or `workbench-profile export --out <file>`) writes this machine's user-wide setup as a profile. It drops settings and MCP servers that hold a path from this machine and says so, turns MCP `env` and header values into `${NAME}` placeholders, and never exports `env`, `apiKeyHelper`, `hooks`, `statusLine` or `permissions.allow`. Skill folders are listed, not copied: copy them into your profile repo yourself. Read the file before you share it.
 
 **Diff.** `/workbench:profile diff [source]` explains what a profile would change here. With no source it uses the default profile.
 

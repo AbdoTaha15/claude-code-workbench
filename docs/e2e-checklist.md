@@ -102,7 +102,7 @@ Use a new Ubuntu distro (`wsl --install -d Ubuntu`, or `wsl --import` of a clean
 - [ ] Piped with no terminal and no `--yes` (for example inside `ssh host '...'` with no `-t`): exit code 3 and nothing changed. With `--yes` it runs.
 - [ ] `--node-manager nvm` on a distro with no manager installs nvm instead; with nvm already there and no fnm, nvm is used and the script warns that hooks only see Node in shells where nvm has loaded.
 - [ ] Second run: the same command again. The plan has no changes, only update checks, and the exit code is 0.
-- [ ] Undo: run `workbench-profile undo --dry-run`, then `workbench-profile undo` (see the workbench README, "Undo a profile"). The plugins, marketplaces, MCP servers, skill folders and settings keys the run added are gone, and your own values are back. Claude Code, Node, the fnm line and version updates stay, and the report says so. A second `undo` says there is nothing to undo.
+- [ ] Undo: run `node ~/.claude/workbench/bootstrap/workbench/plugins/workbench/bin/workbench-profile undo --dry-run`, then `node ~/.claude/workbench/bootstrap/workbench/plugins/workbench/bin/workbench-profile undo` (see the workbench README, "Undo a profile"). The plugins, marketplaces, MCP servers, skill folders and settings keys the run added are gone, and your own values are back. Claude Code, Node, the fnm line and version updates stay, and the report says so. A second `undo` says there is nothing to undo.
 
 ### Native Windows bootstrap
 
@@ -111,7 +111,7 @@ Use a clean Windows 11 user account or VM, once with Windows PowerShell 5.1 and 
 - [ ] The first real `-DryRun` on a real machine: the one-line command with `-DryRun`. It prints the steps and the plan, changes nothing (no PATH change, no profile file, no folder left in `%TEMP%`). On a machine with no `winget`, record what it says.
 - [ ] No profile: the command without `-DryRun`. Git for Windows is installed when missing, Claude Code is installed, fnm is installed, Node 20 or later is the default, and sign-in runs. A new terminal finds `claude` and `node`, and `/plugin` shows `workbench-suite`.
 - [ ] The fnm line is in the PowerShell profile (`profile.ps1` for 5.1 and for 7). With an execution policy that blocks profiles (`Restricted`), the script leaves the file alone and prints the line to add by hand. Running the command twice adds the line once.
-- [ ] The user PATH keeps its `%VAR%` entries unexpanded: compare `(Get-ItemProperty HKCU:\Environment).Path` unexpanded (`[Environment]::GetEnvironmentVariable('Path','User')` expands; use `reg query HKCU\Environment /v Path`) before and after. The type stays `REG_EXPAND_SZ` and only the fnm entry was appended. The machine PATH is untouched.
+- [ ] The user PATH keeps its `%VAR%` entries unexpanded: check with `reg query HKCU\Environment /v Path` before and after, because it shows the type and the unexpanded entries (`(Get-ItemProperty HKCU:\Environment).Path` and `[Environment]::GetEnvironmentVariable('Path','User')` expand `%VAR%`, so do not use them). The type stays `REG_EXPAND_SZ` and only the fnm entry was appended. The machine PATH is untouched.
 - [ ] With nvm-windows already installed and no fnm: nvm is used. `nvm use` may need an elevated window; record whether it does, and what the script says if it fails.
 - [ ] With a profile: `-Profile <git-url>`, then `-Profile <folder>` and `-Profile <file.json>`. Same checks as on WSL, including the unset secret and the replaced settings value. Paths in the profile's `os.windows` section apply, the Linux ones do not.
 - [ ] Run as a script block (the README command) from a window that is then still open: the exit code is in `$LASTEXITCODE` and the window does not close on a failure. Run it from `cmd` with `powershell -Command "...; exit $LASTEXITCODE"`: the exit code reaches `cmd`.
@@ -128,7 +128,7 @@ Use a Mac with no Homebrew, then one with Homebrew. Default shell is zsh.
 - [ ] With a profile: `--profile <git-url>`, `<folder>`, `<file.json>`; the unset-secret and replaced-value checks as on WSL. The `os.macos` section applies.
 - [ ] Desktop app: with Claude Code started from the Dock, hooks still find `node` (fnm's line is in `~/.zshrc`, which covers terminals; record whether Desktop sees it).
 - [ ] Second run: no changes, only update checks, exit code 0.
-- [ ] Undo: `workbench-profile undo --dry-run`, then `undo`, with the same result as on WSL.
+- [ ] Undo: `node ~/.claude/workbench/bootstrap/workbench/plugins/workbench/bin/workbench-profile undo --dry-run`, then the same command without `--dry-run`, with the same result as on WSL.
 
 ## Languages and misc
 

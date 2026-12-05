@@ -43,7 +43,7 @@ The one-command starter for a new machine ([README](../README.md#set-up-a-new-ma
 | Linux | `bootstrap/bootstrap.sh` | `curl` and `git`; `unzip` too when it has to install fnm | Not tested on a real machine yet. Only run in a sandbox with fake tools. |
 | WSL | `bootstrap/bootstrap.sh`, run inside the distro | The same as Linux. A Desktop WSL session still does not load plugins (see Notes). | Not tested on a real machine yet. Only run in a sandbox with fake tools. |
 | macOS | `bootstrap/bootstrap.sh` | `git` (it starts `xcode-select --install` if missing); Homebrew is optional for fnm | Not tested on a real machine yet. Only run in a sandbox with fake tools; not yet run under the system bash 3.2 or `shellcheck`. |
-| Windows | `bootstrap/bootstrap.ps1` in PowerShell 5.1 or 7 | `winget` to install Git for Windows when it is missing; fnm through `winget`, or nvm-windows if already installed | Not tested on a real machine yet. Only run in a sandbox with fake tools; the first real `-DryRun` is still to do. See the [checklist](e2e-checklist.md#native-windows-bootstrap). |
+| Windows | `bootstrap/bootstrap.ps1` in PowerShell 5.1 or 7 | `winget` to install Git for Windows when it is missing; fnm through `winget`; with `-NodeManager nvm` it installs nvm-windows through `winget` too | Not tested on a real machine yet. Only run in a sandbox with fake tools; the first real `-DryRun` is still to do. See the [checklist](e2e-checklist.md#native-windows-bootstrap). |
 
 On Windows the script adds fnm's line to the PowerShell `profile.ps1` unless the execution policy blocks profiles, and appends to the user PATH only. With nvm-windows, `nvm use` may need an elevated window.
 
