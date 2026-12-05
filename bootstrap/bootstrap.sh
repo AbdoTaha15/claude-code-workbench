@@ -64,6 +64,10 @@ check_prereqs() {
     return 0
   fi
   for t in curl git; do have "$t" || missing+=("$t"); done
+  # fnm's install script unzips its download; check before anything is installed.
+  if [ "${WB_WANT_NM:-fnm}" = fnm ] && ! have unzip && [ "$(find_node_manager 2>/dev/null)" = none ]; then
+    missing+=(unzip)
+  fi
   if [ ${#missing[@]} -gt 0 ]; then
     fail "missing ${missing[*]}: install it with your package manager (for example sudo apt install ${missing[*]}), then run this again"
   fi
@@ -95,6 +99,7 @@ claude_version() {
 # something would be installed or updated to meet the floor.
 ensure_claude() {
   local did ver
+  WB_CLAUDE_NEED="install Claude Code"
   if ! have claude; then
     if [ -n "${WB_DRY:-}" ]; then
       say "Claude Code: missing; would install Claude Code with the official installer"
@@ -107,13 +112,17 @@ ensure_claude() {
   elif [ -n "${WB_DRY:-}" ]; then
     did="found (dry run: not updated)"
   else
-    claude update || fail "Claude Code: claude update failed"
-    did=updated
+    if claude update; then
+      did=updated
+    else
+      did="claude update failed; kept the installed version"
+    fi
   fi
   ver=$(claude_version) || fail "Claude Code: could not read claude --version"
   if ! version_ge "$ver" "$WB_MIN_CLAUDE"; then
     if [ -n "${WB_DRY:-}" ]; then
-      say "Claude Code $ver: older than $WB_MIN_CLAUDE; would update it"
+      WB_CLAUDE_NEED="update Claude Code"
+      say "Claude Code $ver: older than $WB_MIN_CLAUDE; would update Claude Code"
       return 1
     fi
     fail "Claude Code $ver is older than $WB_MIN_CLAUDE, which the workbench needs; run claude update"
@@ -181,7 +190,11 @@ install_fnm() {
     brew install fnm || fail "Node manager: brew install fnm failed"
     add_fnm_shell_line brew
   else
-    curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir "$HOME/.local/share/fnm" --skip-shell ||
+    # On macOS the script defers to Homebrew unless told --force-install (fnm's README documents this case).
+    local force=()
+    [ "${WB_OS:-}" != macos ] || force=(--force-install)
+    curl -fsSL https://fnm.vercel.app/install |
+      bash -s -- --install-dir "$HOME/.local/share/fnm" --skip-shell ${force[@]+"${force[@]}"} ||
       fail "Node manager: the fnm installer from https://fnm.vercel.app/install failed"
     add_fnm_shell_line
   fi
@@ -394,11 +407,11 @@ main() {
   check_prereqs
 
   local missing=() base rc=0
-  ensure_claude || missing+=("Claude Code")
+  ensure_claude || missing+=("$WB_CLAUDE_NEED")
   if ensure_node_manager; then
-    ensure_node || missing+=("the Node LTS")
+    ensure_node || missing+=("install the Node LTS")
   else
-    missing+=("$WB_WANT_NM and the Node LTS")
+    missing+=("install $WB_WANT_NM and the Node LTS")
   fi
   if have claude; then ensure_signed_in; fi
 
@@ -416,7 +429,9 @@ main() {
   fetch_profile "$WB_PROFILE_SRC" "$base/profile"
 
   if [ ${#missing[@]} -gt 0 ]; then
-    say "Dry run: would install ${missing[*]} first; stopping before the plan"
+    local todo
+    todo=$(printf '%s, then ' "${missing[@]}")
+    say "Dry run: would ${todo%, then } first; stopping before the plan"
     return 0
   fi
 
@@ -430,4 +445,4 @@ main() {
 }
 
 [ "${WB_BOOTSTRAP_LIB:-}" = 1 ] && return 0
-main "$@"
+main "$@" </dev/null # stdin is never read: under `curl | bash` it is the script; prompts use the terminal

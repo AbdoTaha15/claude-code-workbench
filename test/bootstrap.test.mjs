@@ -264,3 +264,99 @@ test('add_fnm_shell_line adds the fnm lines once to the bash startup file', { sk
   assert.equal(rc.match(/fnm env --use-on-cd --shell bash/g).length, 1);
   assert.match(rc, /^export PATH="\$HOME\/\.local\/share\/fnm:\$PATH"$/m);
 });
+
+// A curl stub whose "download" is an installer that logs the arguments bash -s -- passes it.
+const CURL_INSTALLER = `printf '%s\\n' 'printf "installer %s\\\\n" "$*" >> "$WB_STUB_LOG"'`;
+
+test('install_fnm on macOS without Homebrew runs the fnm script with --force-install', { skip }, () => {
+  const w = world();
+  stub(w, 'uname', 'echo Darwin');
+  stub(w, 'curl', CURL_INSTALLER);
+  const r = run(w, 'WB_OS=$(detect_os); install_fnm');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.log, /^curl -fsSL https:\/\/fnm\.vercel\.app\/install$/m);
+  assert.match(r.log, /^installer --install-dir \S+\/home\/\.local\/share\/fnm --skip-shell --force-install$/m);
+  assert.doesNotMatch(r.log, /^brew /m);
+  assert.match(readFileSync(join(w.home, '.bash_profile'), 'utf8'), /^export PATH="\$HOME\/\.local\/share\/fnm:\$PATH"$/m);
+});
+
+test('install_fnm on macOS with Homebrew uses brew and adds no PATH line', { skip }, () => {
+  const w = world();
+  stub(w, 'uname', 'echo Darwin');
+  stub(w, 'curl', CURL_INSTALLER);
+  stub(w, 'brew');
+  const r = run(w, 'WB_OS=$(detect_os); install_fnm');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.log, /^brew install fnm$/m);
+  assert.doesNotMatch(r.log, /^(curl|installer) /m);
+  const rc = readFileSync(join(w.home, '.bash_profile'), 'utf8');
+  assert.doesNotMatch(rc, /export PATH/);
+  assert.match(rc, /fnm env --use-on-cd --shell bash/);
+});
+
+test('install_fnm on Linux runs the fnm script without --force-install', { skip }, () => {
+  const w = world();
+  stub(w, 'uname', 'echo Linux');
+  stub(w, 'curl', CURL_INSTALLER);
+  stub(w, 'brew');
+  const r = run(w, 'WB_OS=$(detect_os); install_fnm');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.log, /^installer --install-dir \S+\/home\/\.local\/share\/fnm --skip-shell$/m);
+  assert.doesNotMatch(r.log, /^brew /m);
+  assert.match(readFileSync(join(w.home, '.bashrc'), 'utf8'), /fnm env --use-on-cd --shell bash/);
+});
+
+test('main stops before anything runs when fnm would be installed and unzip is missing', { skip }, () => {
+  const w = world();
+  allStubs(w, { fnm: null });
+  const r = run(w, 'main --yes', { WB_TTY: '/nonexistent' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /unzip/);
+  assert.match(r.stderr, /sudo apt install unzip/);
+  assert.equal(r.log, '');
+
+  const w2 = world();
+  allStubs(w2, { fnm: null, unzip: '' });
+  const r2 = run(w2, 'check_prereqs', { WB_OS: 'linux' });
+  assert.equal(r2.status, 0, r2.stderr);
+});
+
+test('a failing claude update is a warning when the installed version is new enough', { skip }, () => {
+  const w = world();
+  allStubs(w, { claude: `[ "$1" = update ] && exit 1\n${CLAUDE_OK}` });
+  const r = run(w, 'main --yes', { WB_TTY: '/nonexistent' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^==> Claude Code 2\.1\.334: claude update failed/m);
+  assert.match(r.log, /workbench-profile apply /);
+});
+
+test('--dry-run with Claude Code too old says it would update it, not install it', { skip }, () => {
+  const w = world();
+  allStubs(w, { claude: `[ "$1" = --version ] && echo "2.1.99 (Claude Code)"; exit 0` });
+  const r = run(w, 'main --dry-run', { WB_TTY: '/nonexistent' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /^==> Dry run: would update Claude Code first; stopping before the plan$/m);
+  assert.doesNotMatch(r.stderr, /would install Claude Code/);
+  assert.doesNotMatch(r.log, /^claude update/m);
+  assert.doesNotMatch(r.log, /workbench-profile/);
+});
+
+test('run as a script, main never reads stdin; prompts still read the terminal', { skip }, () => {
+  const w = world();
+  allStubs(w, { fnm: `${FNM_22}`.replace('exit 0', 'case "$4" in *workbench-profile) IFS= read -r x; echo "stdin:[$x]" >> "$WB_STUB_LOG";; esac\nexit 0') });
+  const r = spawnSync(bashPath, [script, '--dry-run'], {
+    encoding: 'utf8',
+    input: 'leaked line\n',
+    env: { HOME: w.home, PATH: `${w.stubs}:${w.sys}`, TMPDIR: w.tmp, WB_STUB_LOG: w.log, SHELL: '/bin/bash', WB_TTY: '/nonexistent' },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const log = readFileSync(w.log, 'utf8');
+  assert.match(log, /workbench-profile apply /);
+  assert.match(log, /^stdin:\[\]$/m);
+
+  const tty = join(w.base, 'tty');
+  writeFileSync(tty, 'y\n');
+  const a = run(w, 'need_tty </dev/null && ask "Go?" </dev/null && echo asked-yes', { WB_TTY: tty });
+  assert.equal(a.status, 0, a.stderr);
+  assert.match(a.stdout, /asked-yes/);
+});
