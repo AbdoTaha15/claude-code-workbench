@@ -6,22 +6,23 @@ It is a mod, which means code that runs inside Claude Code with your permissions
 
 ## What you see
 
-**Band above the prompt.** One row, hidden when there are no tasks and no subagents:
+**Band above the prompt.** One row, hidden when there are no tasks and no subagents (and while a survey holds the band):
 
 ```
-Phase 2/3 Build ▓▓▓░░ 6/13 · now: Writing parser tests · ● 2 running ✓ 1 · $5.02 · 5h 34%
+Phase 3/5 Mockups  ██████░░░░░░ 6/13  now: Building desktop pane      ● 2  ✓ 1  $5.02  5h 34%  o: open
 ```
 
-Press it, or type `/workbench-hq`, to open the pane.
+The phase is bold, the bar is drawn in two colours (done in the accent colour, the rest in a dim track), running agents are blue, finished ones green, failed ones red, and the 5-hour figure turns amber, then red, near its limit. On a narrow terminal the least needed parts drop first. Desktop and VS Code draw the same row with an Svg bar and an "Open HQ" button. Press `o` while the band has the focus, click the button, or type `/workbench-hq` to open the pane.
 
-**Pane** with an Agents view and a Phases view. On a terminal, `1` shows Agents, `2` Phases and `3` both.
+**Pane** with Agents, Phases and Both tabs (`1`, `2`, `3` while the pane has the focus).
 
-- Phases: tasks grouped by their `metadata.phase`, phases in the order first seen, each with done/total and a state (done, active, not started). Tasks show their state and elapsed time; the active task is highlighted. Tasks without a phase go under "Tasks"; done phases collapse.
-- Agents: totals (session cost, 5-hour and weekly limits), a main-session row (model, effort, cost), then each subagent or teammate under its parent with status, name, model, effort, elapsed time, what it is doing now, a token sparkline, tokens and cost, and a "by model" spend line. Actions: open the agent's transcript, and stop it (through the `TaskStop` tool).
+- Terminal: a dense, monospaced table. AGENTS lists the main session and each subagent or teammate under its parent in aligned columns (name, model·effort, tokens, a coloured token sparkline, cost), with a dim "doing" line under each (what it is doing now, and how long it has run). A totals row shows the session cost, a 5-hour usage bar and the weekly figure, then a "by model" spend line. PHASES lists each phase as `✓`, `◐` or `○` with done/total flush right; the phase under way lists its tasks as `[x]`, `[■]` (highlighted, with its agent and time) and `[ ]`.
+- Desktop and VS Code: a phase stepper (dots joined by lines), "Phase 3 of 5 · Mockups", "Now" and "Next"; agent rows you click to expand into a card with what the agent is doing, its figures, an Svg sparkline and its actions; usage tiles on the Agents tab; phase cards on the Phases tab; "This phase" as a checklist on Both.
+- One agent is selected at a time, and only it shows its actions: open its transcript, and stop it (through the `TaskStop` tool). In the terminal, `j`/`k` move the selection, `o` opens the transcript and `s` stops the agent; click or Enter on a name selects it.
 
-**Agent rows.** Where Claude Code draws its own agent rows (terminal, VS Code Focus view from 2.1.326), the plugin appends `model·effort  tokens  sparkline  cost`. Desktop shows the same without the sparkline.
+**Agent rows.** Where Claude Code draws its own agent rows (terminal, VS Code Focus view from 2.1.326), the plugin appends `model·effort  tokens  sparkline  cost`, the sparkline in the agent's status colour. Desktop shows the same without the sparkline.
 
-Crowded and narrow surfaces: rows are cut with an ellipsis to the pane width, the agent list shows the newest running agents first with a "+N more" line, and nothing wraps mid-row.
+Crowded and narrow surfaces: rows are cut with an ellipsis to the pane width, the terminal table drops its trend, then model, then token columns as the pane narrows, the agent list shows the newest running agents first with a "+N more" line, and nothing wraps mid-row. Colours are theme keys, so light and dark themes both read.
 
 ## Feeding it phases
 
@@ -40,6 +41,16 @@ The shim finds the plugin through `~/.claude/workbench/hq-root`, which the plugi
 ## Where it works
 
 See the [compatibility table](../../docs/compatibility.md). Mods do not run in the Desktop app's WSL sessions, nor in its SSH sessions when the plugin is installed only on your computer, and they draw nothing under `claude -p`. They do run on native Windows; the status-line fallback there needs Git Bash (see [Native Windows](../../docs/compatibility.md#native-windows)).
+
+## Development option: demo data
+
+The plugin declares one `userConfig` option for development, `demo_data` (default off). When it is on, each session start fills the band and the pane with sample phases, tasks, agents and usage (like the design mockups) instead of the session's own, so the drawing can be checked without running real subagents; the sample is not written to the transcript. Turn it on only in a scratch session, for example:
+
+```
+claude --plugin-dir plugins/workbench-hq --settings '{"pluginConfigs":{"workbench-hq@inline":{"options":{"demo_data":true}}}}'
+```
+
+For an installed copy the key is `workbench-hq@workbench`, or use the plugin's row in the config menu. Leave it off for normal use.
 
 ## Tests
 

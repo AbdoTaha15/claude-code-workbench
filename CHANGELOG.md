@@ -2,6 +2,10 @@
 
 Each plugin is versioned on its own and tagged `<plugin>--v<semver>`. All five start at 0.1.0.
 
+## Unreleased
+
+- `workbench-hq`: the band, pane and agent rows are redrawn to match the approved mockups: aligned table columns, theme colours (running blue, done green, waiting amber, the active task in the accent colour), section headers and rules, two-colour bars and sparklines, one selected agent whose actions alone show (`j`/`k`, `o`, `s` in the terminal), and a separate Desktop and VS Code tree with a phase stepper, expandable agent cards, usage tiles and Svg bars. A development-only `demo_data` option (off by default) fills them with sample state.
+
 ## 0.2.0 (`workbench`, `workbench-suite`)
 
 ### Karpathy skills move to a setup step
