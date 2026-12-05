@@ -491,6 +491,19 @@ function Add-NodeToUserPath {
   Write-Step "PATH: added $dir to the user PATH"
 }
 
+# workbench-profile runs the manager by name (fnm install, nvm install) for the profile's Node item, and a manager
+# found through the WinGet fallbacks may not be on this session's PATH yet: put its folder there before the hand-over,
+# which inherits it. Only this session; the registry is not touched.
+function Add-ManagerToSessionPath {
+  $exe = $null
+  if ($WB.Nm -eq 'fnm') { $exe = Get-FnmPath } elseif ($WB.Nm -eq 'nvm') { $exe = Get-NvmExe }
+  if (-not $exe) { return }
+  $dir = Split-Path -Parent $exe
+  if (-not $dir -or (Test-PathHas $env:Path $dir)) { return }
+  $env:Path = "$dir;$env:Path"
+  Write-Step "PATH: added $dir to this session for the hand-over"
+}
+
 function Initialize-SignIn {
   if ($env:ANTHROPIC_API_KEY) {
     Write-Step 'Sign-in: ANTHROPIC_API_KEY is set; skipped'
@@ -676,6 +689,7 @@ function Invoke-Bootstrap {
     '--node-manager-found', $WB.Nm, '--node-default', "$($WB.NodeMajor)")
   if ($WB.Yes) { $a += '--yes' }
   if ($WB.Dry) { $a += '--dry-run' }
+  Add-ManagerToSessionPath
   Write-Step 'Handing over to workbench-profile apply'
   Invoke-Node $a
   $rc = $LASTEXITCODE

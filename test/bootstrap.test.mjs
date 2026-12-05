@@ -153,6 +153,22 @@ test('main --yes installs nothing new when all is present, updates Claude Code a
   for (const line of r.stderr.trim().split('\n')) assert.match(line, /^==> /);
 });
 
+test('main hands over with fnm\'s folder on PATH when fnm is not on PATH (the plan runs `fnm` by name)', { skip }, () => {
+  const w = world();
+  allStubs(w, { fnm: null });
+  const dir = join(w.home, '.local', 'share', 'fnm');
+  mkdirSync(dir, { recursive: true });
+  const fnm = join(dir, 'fnm');
+  writeFileSync(fnm, `#!${bashPath}\nprintf 'fnm %s\\n' "$*" >> "$WB_STUB_LOG"\ncase "$4" in *workbench-profile) printf 'PATH=%s\\n' "$PATH" >> "$WB_STUB_LOG";; esac\n${FNM_22}\n`);
+  chmodSync(fnm, 0o755);
+  const r = run(w, 'main --yes', { WB_TTY: '/nonexistent' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.log, /^fnm exec --using=default node \S+workbench-profile apply /m);
+  const handed = r.log.split('\n').find((l) => l.startsWith('PATH='));
+  assert.ok(handed, r.log);
+  assert.deepEqual(handed.slice(5).split(':').filter((d) => d === dir), [dir]);
+});
+
 test('main stops with 1 when Claude Code is older than 2.1.334', { skip }, () => {
   const w = world();
   allStubs(w, { claude: `[ "$1" = --version ] && echo "2.1.99 (Claude Code)"; exit 0` });

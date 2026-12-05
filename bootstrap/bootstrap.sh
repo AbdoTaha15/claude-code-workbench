@@ -231,6 +231,9 @@ run_node() {
   case "$m" in
     fnm)
       f=$(fnm_path) || fail "Node: fnm not found"
+      # workbench-profile runs `fnm` by name for the profile's Node item: put fnm's folder on PATH (installed with
+      # --skip-shell, it is not on PATH until a new terminal loads the startup line)
+      case ":$PATH:" in *":${f%/*}:"*) ;; *) export PATH="${f%/*}:$PATH" ;; esac
       "$f" exec --using=default node "$@"
       ;;
     nvm)
