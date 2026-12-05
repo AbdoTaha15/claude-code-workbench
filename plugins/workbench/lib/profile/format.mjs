@@ -12,6 +12,7 @@ function redactOp(op) {
 }
 
 const redactReplace = (r) => (isSecretPath(r.path) ? { ...r, from: REDACTED, to: REDACTED } : r);
+const appendsSecret = (it) => (it.ops ?? []).some((op) => op.kind === 'json' && isSecretPath(op.pointer));
 
 /** A copy of an item with every secret-bearing value replaced by "<redacted>". */
 export function redactItem(it) {
@@ -20,6 +21,7 @@ export function redactItem(it) {
     ...(it.ops ? { ops: it.ops.map(redactOp) } : {}),
     ...(it.actual ? { actual: it.actual.map(redactOp) } : {}),
     ...(it.replaces ? { replaces: it.replaces.map(redactReplace) } : {}),
+    ...(it.appends && appendsSecret(it) ? { appends: [REDACTED] } : {}),
   };
 }
 
@@ -51,6 +53,7 @@ function detailLines(it) {
   const out = [];
   if (it.action === 'skip' && it.reason) out.push(`reason: ${it.reason}`);
   else if (it.reason) out.push(it.reason);
+  if (it.appends?.length) out.push(`adds: ${it.appends.map(shown).join(', ')}`);
   if (it.section === 'mcpServers' && it.replaces?.length) out.push(`changed: ${it.replaces.map((r) => r.path).join(', ')}`);
   else
     for (const r of it.replaces ?? []) {
@@ -61,6 +64,22 @@ function detailLines(it) {
 }
 
 const itemLines = (it, label = it.action) => [`  ${label.padEnd(9)}${it.id}`, ...detailLines(it).map((l) => `           ${l}`)];
+
+/** One line for an op a step actually ran; never a value. */
+function describeOp(op) {
+  if (op.kind === 'claude') return `claude ${op.args.join(' ')}`;
+  if (op.kind === 'node') return op.command.join(' ');
+  if (op.kind === 'json') return `${op.mode === 'append-unique' ? 'append to' : 'set'} ${op.pointer} in ${op.file}`;
+  if (op.kind === 'file') return `write ${op.file}`;
+  return op.kind;
+}
+
+/** Report lines for an applied item: its notes and, for a workbench step, what it actually did. */
+const resultLines = (it) => [
+  ...itemLines(it, 'applied'),
+  ...(it.notes ?? []).map((n) => `           note: ${firstLine(n)}`),
+  ...(it.actual ?? []).map((op) => `           did: ${describeOp(op)}`),
+];
 
 function bySection(items) {
   const groups = new Map();
@@ -90,7 +109,7 @@ export function formatPlan(plan) {
 export function formatReport(result) {
   const r = redactResult(result);
   const lines = [`Applied: ${r.applied.length}, skipped: ${r.skipped.length}, failed: ${r.failed.length}`];
-  for (const it of r.applied) lines.push(...itemLines(it, 'applied'));
+  for (const it of r.applied) lines.push(...resultLines(it));
   for (const it of r.skipped) lines.push(...itemLines(it, 'skipped'));
   const restore = (f) =>
     f.restored === true ? ' (restored the previous server)' : f.restored === false ? ' (the previous server was removed and could not be put back; add it again by hand)' : '';

@@ -31,6 +31,9 @@ function planNode(profile, ctx) {
   const def = ctx.nodeDefaultMajor;
   const matches = want === 'lts' ? Number.isInteger(def) && def >= 20 : Number(want) === def;
   if (matches) return [item('node', want, 'present')];
+  if (ctx.nodeManagerChecked === false) {
+    return [item('node', want, 'skip', [], { reason: 'not checked here: the bootstrap passes the Node manager and default version (--node-manager-found, --node-default)' })];
+  }
   const m = ctx.nodeManager;
   if (m === 'fnm') {
     const ver = want === 'lts' ? 'lts-latest' : want;
@@ -75,6 +78,9 @@ function planPlugins(profile, state, marketItems) {
   const known = new Set(state.marketplaces.map((m) => m.name));
   return (profile.plugins ?? []).map((id) => {
     if (state.plugins.includes(id)) return item('plugins', id, 'present');
+    const name = id.slice(0, id.lastIndexOf('@'));
+    const other = state.plugins.find((p) => p.slice(0, p.lastIndexOf('@')) === name);
+    if (other) return item('plugins', id, 'skip', [], { reason: `${name} is already installed from ${other.slice(other.lastIndexOf('@') + 1)}` });
     const ops = [{ kind: 'claude', args: ['plugin', 'install', id, '-s', 'user', '-y'], inverse: ['plugin', 'uninstall', id, '-s', 'user'] }];
     const market = id.slice(id.lastIndexOf('@') + 1);
     const dependsOn = known.has(market) ? undefined : addingMarketplace(market, added);
@@ -223,7 +229,7 @@ function planSettings(profile, state, ctx) {
       const missing = value.filter((v, i) => !have.some((h) => isDeepStrictEqual(h, v)) && value.findIndex((w) => isDeepStrictEqual(w, v)) === i);
       if (!missing.length) return item('settings', pointer, 'present');
       const ops = [{ kind: 'json', file, pointer, value: missing, mode: 'append-unique', step: 'profile:settings' }];
-      return item('settings', pointer, cur.found ? 'update' : 'add', ops);
+      return item('settings', pointer, cur.found ? 'update' : 'add', ops, { appends: missing });
     }
     if (cur.found && isDeepStrictEqual(cur.value, value)) return item('settings', pointer, 'present');
     const ops = [{ kind: 'json', file, pointer, value, mode: 'set', step: 'profile:settings' }];

@@ -1,10 +1,13 @@
 // Undo what a profile apply recorded: inverse `claude` commands (profile ledger, newest first), then the file and
 // settings changes in the setup ledger that the profile made. Entries /workbench:setup recorded itself stay.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { runClaude } from './claude.mjs';
 import { loadProfileLedger, pruneSteps, removeEntry } from './profile-ledger.mjs';
 import { undoAll } from '../ledger.mjs';
 
-export const NOT_UNDONE = 'Not undone: Claude Code and plugin version updates, Node installs, PATH entries, shell lines, global tools.';
+export const NOT_UNDONE =
+  'Not undone: Claude Code and plugin version updates, Node installs, PATH entries, shell lines, global tools, plugins installed as dependencies of a profile plugin, an MCP server the profile replaced (the old config is not kept).';
 
 const firstLine = (s) => String(s ?? '').split(/\r?\n/).map((l) => l.trim()).find(Boolean);
 const claudeLine = (args) => `claude ${args.join(' ')}`;
@@ -31,6 +34,22 @@ export function formatUndoPlan(p) {
   return lines.join('\n');
 }
 
+/** After a skill file the profile created is removed: remove the folders it leaves empty, up to ~/.claude/skills (kept). */
+async function removeEmptySkillFolders(home, reverted) {
+  const root = path.resolve(home, '.claude', 'skills');
+  const dirs = new Set(reverted.filter((e) => e.step === 'profile:skills' && e.kind === 'file' && !e.existed).map((e) => path.dirname(path.resolve(e.file))));
+  // deepest first, so a parent is tried after its children
+  for (const start of [...dirs].sort((a, b) => b.length - a.length)) {
+    for (let d = start; d.startsWith(root + path.sep); d = path.dirname(d)) {
+      try {
+        await fs.rmdir(d); // only succeeds when empty
+      } catch {
+        break;
+      }
+    }
+  }
+}
+
 /** Run the plan. Returns { reverted, failed, skipped, warnings }; a failing item is reported and kept, never thrown. */
 export async function runUndo(p, { home, env = process.env, bin } = {}) {
   const res = { reverted: [], failed: [], skipped: [], warnings: [] };
@@ -52,6 +71,7 @@ export async function runUndo(p, { home, env = process.env, bin } = {}) {
   for (const e of u.reverted) res.reverted.push(describeChange(e));
   for (const s of u.skipped) res.skipped.push({ what: describeChange(s.entry), reason: firstLine(s.reason) ?? 'could not be reverted' });
   res.warnings.push(...u.warnings);
+  await removeEmptySkillFolders(home, u.reverted);
   // forget the step names nothing of the profile's uses any more; a skipped entry keeps its name
   try {
     await pruneSteps(home);

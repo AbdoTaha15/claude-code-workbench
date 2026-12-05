@@ -56,6 +56,7 @@ function makePlan(flags, home) {
     profileRoot: root,
     env: process.env,
     nodeManager: nm === undefined || nm === 'none' ? null : nm,
+    nodeManagerChecked: nm !== undefined,
     nodeDefaultMajor: flags['--node-default'] === undefined ? null : Number(flags['--node-default']),
     pathEnv: process.env.PATH ?? '',
   };
@@ -71,8 +72,10 @@ function plan({ flags, home }) {
 }
 
 async function apply({ flags, home }) {
-  const p = makePlan(flags, home);
   const json = flags['--json'];
+  // with --json the plan is not printed, so the owner would be asked about changes they cannot see
+  if (json && !flags['--yes'] && !flags['--dry-run']) throw new UsageError('apply --json needs --yes (or --dry-run): the plan is not shown before the question');
+  const p = makePlan(flags, home);
   const changes = countChanges(p);
   if (flags['--dry-run']) {
     out(json ? JSON.stringify(redactPlan(p), null, 2) : formatPlan(p));
@@ -94,7 +97,7 @@ async function apply({ flags, home }) {
     }
   }
   const result = await applyPlan(p, { home, env: process.env });
-  out(json ? JSON.stringify(redactResult(result), null, 2) : formatReport(result));
+  out(json ? JSON.stringify({ ...redactResult(result), notUndone: NOT_UNDONE }, null, 2) : `${formatReport(result)}\n\n${NOT_UNDONE}`);
   return result.failed.length ? 1 : 0;
 }
 

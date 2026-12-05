@@ -97,7 +97,10 @@ Use a new Ubuntu distro (`wsl --install -d Ubuntu`, or `wsl --import` of a clean
 - [ ] No profile, first the dry run: `curl -fsSL .../bootstrap/bootstrap.sh | bash -s -- --dry-run`. It prints one `==>` line per step and the plan for the default profile, changes nothing, and leaves no folder in `/tmp` behind.
 - [ ] No profile: the same command without `--dry-run`. Claude Code is installed, fnm is installed and its line is in `~/.bashrc` (or `~/.zshrc`), Node 20 or later is the fnm default, sign-in runs in the terminal, and the default profile applies. `/plugin` shows `workbench-suite` enabled in a new shell.
 - [ ] Without `unzip` the script stops before installing anything and says so.
-- [ ] With a profile: `--profile <git-url>` (HTTPS), then `--profile <folder>` and `--profile <file.json>`. The plan lists every section; an unset `${NAME}` makes that MCP server `skip` with the variable's name; after you set it, the server is added; no secret value shows in the output or in either ledger.
+- [ ] With a profile: `--profile <git-url>` (HTTPS), then `--profile <folder>` and `--profile <file.json>`. The plan lists every section; an unset `${NAME}` makes that MCP server `skip` with the variable's name; after you set it, the server is added; no secret value shows in the output, in either ledger or in `~/.claude.json` (it holds the `${NAME}` placeholder).
+- [ ] The placeholder works: with the variable set in the shell Claude Code starts from, start a session and check `/mcp` shows the profile's server connected (for an HTTP server with `${NAME}` in a header, it authenticates). Without the variable, record what `/mcp` says. If it does not connect with the variable set, set `STORE_RESOLVED_SECRETS` in `lib/profile/plan.mjs` to `true` and say so in the READMEs.
+- [ ] `claude mcp add-json <name> - -s user` with the JSON on stdin adds the server at user scope (`claude mcp get <name>`), and a second run plans the server as `present`.
+- [ ] A profile with `"node": { "version": "22" }` on the fresh distro: the Node item applies (fnm is found by the hand-over although the new shell line is not loaded yet).
 - [ ] With a profile that replaces one of your own settings values: the plan shows the old and new value, marked "replaces your value".
 - [ ] Piped with no terminal and no `--yes` (for example inside `ssh host '...'` with no `-t`): exit code 3 and nothing changed. With `--yes` it runs.
 - [ ] `--node-manager nvm` on a distro with no manager installs nvm instead; with nvm already there and no fnm, nvm is used and the script warns that hooks only see Node in shells where nvm has loaded.
@@ -108,6 +111,8 @@ Use a new Ubuntu distro (`wsl --install -d Ubuntu`, or `wsl --import` of a clean
 
 Use a clean Windows 11 user account or VM, once with Windows PowerShell 5.1 and once with PowerShell 7. Do not use WSL.
 
+- [ ] Without `-Yes`, the question appears in the window and `y` applies (the prompt opens the console as `\\.\CONIN$` and `\\.\CONOUT$`); `n` changes nothing. The same for `workbench-profile undo` without `--yes`.
+- [ ] With `claude` installed through npm (a `claude.cmd` shim), a profile with an MCP server: it is added; change the server in the profile and run again: the `update` replaces it, and the report never says the old server was lost. With both a native `claude.exe` and a later `claude.cmd` on PATH, the first one on PATH is used.
 - [ ] The first real `-DryRun` on a real machine: the one-line command with `-DryRun`. It prints the steps and the plan, changes nothing (no PATH change, no profile file, no folder left in `%TEMP%`). On a machine with no `winget`, record what it says.
 - [ ] No profile: the command without `-DryRun`. Git for Windows is installed when missing, Claude Code is installed, fnm is installed, Node 20 or later is the default, and sign-in runs. A new terminal finds `claude` and `node`, and `/plugin` shows `workbench-suite`.
 - [ ] The fnm line is in the PowerShell profile (`profile.ps1` for 5.1 and for 7). With an execution policy that blocks profiles (`Restricted`), the script leaves the file alone and prints the line to add by hand. Running the command twice adds the line once.
@@ -122,6 +127,7 @@ Use a clean Windows 11 user account or VM, once with Windows PowerShell 5.1 and 
 
 Use a Mac with no Homebrew, then one with Homebrew. Default shell is zsh.
 
+- [ ] On a Mac without the command line tools (`xcode-select -p` fails, although `/usr/bin/git` exists), the script starts `xcode-select --install` and stops.
 - [ ] Before the release, run `shellcheck bootstrap/bootstrap.sh` (it must be clean), and run the script under the system bash 3.2 (`/bin/bash --version` shows 3.2): `/bin/bash bootstrap/bootstrap.sh --dry-run` must not fail on a bash 4 feature.
 - [ ] No profile, first the dry run, then the real run. With no `git`, the script starts `xcode-select --install`, says so and stops; run it again after the installer finishes.
 - [ ] fnm without Homebrew: fnm's install script runs (it needs `unzip`, which macOS has), fnm's line is added to `~/.zshrc`, and Node 20 or later is the default. With Homebrew, `brew install fnm` is used instead.
@@ -139,4 +145,5 @@ Use a Mac with no Homebrew, then one with Homebrew. Default shell is zsh.
 
 ## Before publishing
 
+- [ ] Before tagging `workbench--v0.3.0`: `shellcheck bootstrap/bootstrap.sh` is clean, and `Invoke-ScriptAnalyzer -Path bootstrap/bootstrap.ps1` (PSScriptAnalyzer) reports no errors; record any warning you keep and why.
 - [ ] Add `author` and an icon to the plugin manifests if wanted.

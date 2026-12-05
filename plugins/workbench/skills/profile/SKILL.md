@@ -16,10 +16,10 @@ Invoked as `/workbench:profile export [file]` or `/workbench:profile diff [sourc
 1. Pick the file: the one the user named, or ask where to write it (for example `profile.json` in their profile repo).
 2. Run `workbench-profile export --out <file>`. If it exits 2 with "exists; pass --force to replace it", ask the user before re-running with `--force`.
 3. Show what it prints:
-   - the dropped items: settings and MCP servers that hold a path from this machine, so they were left out;
-   - the notes. If skills were exported, tell the user to copy those folders into their profile repo next to the file.
-4. Say that secret values are never written: MCP `env` and header values became `${NAME}` placeholders, which must be set as environment variables wherever the profile is applied. Settings such as `env`, `apiKeyHelper`, `hooks`, `statusLine` and `permissions.allow` are left out on purpose.
-5. Suggest the user read the file before sharing it.
+   - the dropped items: settings and MCP servers that hold a path from this machine, and MCP servers whose `args` look like they hold a secret (a value after an option such as `--api-key` or `--token`, a `NAME=value` with such a name, or `Bearer ...`), so they were left out;
+   - the notes. If skills were exported, tell the user to copy those folders into their profile repo next to the file. A note names each MCP server whose `url` lost its credentials or query string, and each marketplace URL that lost its credentials.
+4. Say what export does and does not catch. MCP `env` and header values became `${NAME}` placeholders, which must be set as environment variables wherever the profile is applied; credentials and query strings are cut from URLs; servers with secret-looking `args` are dropped. Anything else in an MCP server's `command`, `args` and `url` is copied as it is, so a secret in an unusual form can still be there. Settings such as `env`, `apiKeyHelper`, `hooks`, `statusLine` and `permissions.allow` are left out on purpose.
+5. Tell the user to read the file, the MCP servers' `command`, `args` and `url` above all, before committing or sharing it.
 
 ## diff
 

@@ -98,3 +98,15 @@ test('loadProfile throws ProfileError listing validation errors, and for a missi
   assert.throws(() => loadProfile(dir), (e) => e instanceof ProfileError && /plugins\[0\]/.test(e.message));
   assert.throws(() => loadProfile(path.join(dir, 'gone')), ProfileError);
 });
+
+test('rejects a skill path naming the profile folder itself (M14)', () => {
+  for (const bad of ['.', './', 'skills/..', '.\\', 'a/../.']) assert.ok(validateProfile({ version: 1, skills: [bad] }).length > 0, bad);
+  assert.deepEqual(validateProfile({ version: 1, skills: ['./skills/a'] }), []);
+});
+
+test('rejects plugin ids and MCP server names that are empty or start with "-" (M14)', () => {
+  assert.match(validateProfile({ version: 1, plugins: ['-x@m'] })[0], /^plugins\[0\]: /);
+  assert.match(validateProfile({ version: 1, mcpServers: { '-s': { command: 'x' } } })[0], /^mcpServers\.-s: /);
+  assert.match(validateProfile({ version: 1, mcpServers: { '': { command: 'x' } } })[0], /^mcpServers\.: /);
+  assert.match(validateProfile({ version: 1, os: { linux: { mcpServers: { '--x': {} } } } })[0], /^os\.linux\.mcpServers\.--x: /);
+});

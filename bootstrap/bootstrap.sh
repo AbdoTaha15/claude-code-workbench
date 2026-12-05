@@ -55,7 +55,8 @@ ask() {
 check_prereqs() {
   local missing=() t
   if [ "${WB_OS:-}" = macos ]; then
-    if ! have git; then
+    # /usr/bin/git exists even without the command line tools (it is a stub that offers to install them)
+    if ! xcode-select -p >/dev/null 2>&1 || ! have git; then
       [ -n "${WB_DRY:-}" ] && fail "git is missing: run xcode-select --install, then run this again"
       xcode-select --install || true
       fail "git is missing: the Xcode command line tools installer has started; finish it, then run this again"

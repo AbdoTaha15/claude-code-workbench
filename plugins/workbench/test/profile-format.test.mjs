@@ -79,3 +79,39 @@ test('formatReport shows counts, failures with the restore note, and update chec
   assert.match(out, /Update checks: 1 ok, 1 failed/);
   assert.match(out, /plugin update p: nope/);
 });
+
+test('formatReport prints an item\'s notes and, for a workbench step, what it actually did (M1)', () => {
+  const out = formatReport({
+    applied: [
+      { section: 'marketplaces', id: 'marketplaces:https://x.example/m.git', action: 'add', ops: [], notes: ['could not find the name; undo will not remove it'] },
+      {
+        section: 'workbench',
+        id: 'workbench:statusline',
+        action: 'add',
+        ops: [],
+        actual: [
+          { kind: 'file', file: '/h/.claude/workbench/statusline.sh', content: 'x' },
+          { kind: 'json', file: '/h/.claude/settings.json', pointer: '/statusLine', value: {}, mode: 'set' },
+          { kind: 'claude', args: ['plugin', 'install', 'q@m'] },
+          { kind: 'node', command: ['tool', '--flag'] },
+        ],
+      },
+    ],
+    skipped: [],
+    failed: [],
+    checks: [],
+  });
+  assert.match(out, /note: could not find the name; undo will not remove it/);
+  assert.match(out, /did: write \/h\/\.claude\/workbench\/statusline\.sh/);
+  assert.match(out, /did: set \/statusLine in \/h\/\.claude\/settings\.json/);
+  assert.match(out, /did: claude plugin install q@m/);
+  assert.match(out, /did: tool --flag/);
+});
+
+test('formatPlan lists the values an array append adds; under /env they are redacted (M3)', () => {
+  const item = (pointer, appends) => ({ section: 'settings', id: `settings:${pointer}`, action: 'update', appends, ops: [{ kind: 'json', file: '/h/s.json', pointer, value: appends, mode: 'append-unique' }] });
+  const out = formatPlan({ items: [item('/permissions/deny', ['Read(.env)', 'Bash(rm *)']), item('/env/LIST', ['tok-123'])], updateChecks: [] });
+  assert.match(out, /adds: "Read\(\.env\)", "Bash\(rm \*\)"/);
+  assert.doesNotMatch(out, /tok-123/);
+  assert.match(out, /adds: <redacted>/);
+});

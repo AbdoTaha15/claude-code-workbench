@@ -35,11 +35,15 @@ function checkItem(key, item) {
     } catch {}
     return ok ? null : 'must be an https URL';
   }
-  if (key === 'plugins') return /^[^@\s]+@[^@\s]+$/.test(item) ? null : 'must look like name@marketplace';
+  if (key === 'plugins') {
+    if (item.startsWith('-')) return 'must not start with "-"';
+    return /^[^@\s]+@[^@\s]+$/.test(item) ? null : 'must look like name@marketplace';
+  }
   if (key === 'skills') {
     const parts = item.split(/[\\/]/);
     if (path.posix.isAbsolute(item) || path.win32.isAbsolute(item)) return 'must be a relative path';
     if (parts.includes('..')) return 'must stay inside the profile folder (no ".." segment)';
+    if (parts.every((p) => p === '' || p === '.')) return 'must name a folder inside the profile folder, not the profile folder itself';
     return null;
   }
   if (key === 'workbench') {
@@ -74,7 +78,8 @@ function checkSection(obj, prefix, errors, top) {
     if (!isObject(obj.mcpServers)) errors.push(`${at('mcpServers')}: must be an object`);
     else {
       for (const [name, v] of Object.entries(obj.mcpServers)) {
-        if (!isObject(v)) errors.push(`${at('mcpServers')}.${name}: must be an object`);
+        if (name.trim() === '' || name.startsWith('-')) errors.push(`${at('mcpServers')}.${name}: a server name must not be empty or start with "-"`);
+        else if (!isObject(v)) errors.push(`${at('mcpServers')}.${name}: must be an object`);
       }
     }
   }

@@ -357,3 +357,26 @@ test('items come out in section order', () => {
   );
   for (const i of items) assert.equal(i.id.split(':')[0], i.section);
 });
+
+test('a settings array append carries the values it adds (M3)', () => {
+  const state = { ...emptyState, settings: { permissions: { deny: ['A'] } } };
+  const { items } = planProfile({ version: 1, settings: { permissions: { deny: ['A', 'B', 'C'] } } }, state, ctx);
+  assert.deepEqual(items[0].appends, ['B', 'C']);
+});
+
+test('a plugin already installed from another marketplace is skipped, not added (spec 5.5, M11)', () => {
+  const state = { ...emptyState, plugins: ['tool@other-market'] };
+  const { items } = planProfile({ version: 1, plugins: ['tool@m', 'new@m'] }, state, ctx);
+  assert.deepEqual(actions(items), [['plugins:tool@m', 'skip'], ['plugins:new@m', 'add']]);
+  assert.match(items[0].reason, /already installed from other-market/);
+  assert.deepEqual(items[0].ops, []);
+});
+
+test('node: without manager flags (plan run directly) the item says it was not checked here (M16)', () => {
+  const { items } = planProfile({ version: 1, node: { version: 'lts' } }, emptyState, { ...ctx, nodeManager: null, nodeDefaultMajor: null, nodeManagerChecked: false });
+  assert.deepEqual(actions(items), [['node:lts', 'skip']]);
+  assert.match(items[0].reason, /not checked here/);
+  // a manager reported as none is still "no Node version manager found"
+  const none = planProfile({ version: 1, node: { version: 'lts' } }, emptyState, { ...ctx, nodeManager: null, nodeDefaultMajor: null }).items[0];
+  assert.equal(none.reason, 'no Node version manager found');
+});

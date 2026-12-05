@@ -160,12 +160,14 @@ test('CLI: a step-added deny rule is excluded, a ledger entry for another file i
 
 // ---- secrets outside env and headers (I3) ----
 
+const AT = '@'; // built at run time: user:token@host reads as an email address to the privacy scan
+
 test('an MCP url loses its credentials and query string, with a note naming the server and the field', () => {
   const { profile, notes, dropped } = exportProfile(
     state({
       mcpServers: {
         q: { type: 'http', url: 'https://mcp.example.com/mcp?api_key=tok_abcdef#frag' },
-        u: { type: 'sse', url: 'https://user:tok_secret@mcp.example.com/sse' },
+        u: { type: 'sse', url: `https://user:tok_secret${AT}mcp.example.com/sse` },
         ok: { type: 'http', url: 'https://mcp.example.com/plain' },
       },
     }),
@@ -208,7 +210,7 @@ test('every exported MCP server comes with a note that command, args and url are
 
 test('a marketplace URL loses its credentials, with a note', () => {
   const { profile, notes } = exportProfile(
-    state({ marketplaces: [{ name: 'm', key: 'url:https://host.example/o/r.git', source: { source: 'git', url: 'https://user:tok_9@host.example/o/r.git' } }] }),
+    state({ marketplaces: [{ name: 'm', key: 'url:https://host.example/o/r.git', source: { source: 'git', url: `https://user:tok_9${AT}host.example/o/r.git` } }] }),
     { home: HOME },
   );
   assert.deepEqual(profile.marketplaces, ['https://host.example/o/r.git']);

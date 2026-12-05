@@ -268,7 +268,8 @@ const wbDir = (home) => path.join(home, '.claude', 'workbench');
 const setupLedgerOf = (home) => path.join(wbDir(home), 'ledger.json');
 const profileLedgerOf = (home) => path.join(wbDir(home), 'profile-ledger.json');
 const MARKETS = JSON.stringify([{ name: 'r', source: 'github', repo: 'o/r' }]);
-const NOT_UNDONE = 'Not undone: Claude Code and plugin version updates, Node installs, PATH entries, shell lines, global tools.';
+const NOT_UNDONE =
+  'Not undone: Claude Code and plugin version updates, Node installs, PATH entries, shell lines, global tools, plugins installed as dependencies of a profile plugin, an MCP server the profile replaced (the old config is not kept).';
 
 test('undo --yes restores the replaced setting, keeps other keys, uninstalls the plugin and empties both ledgers', async () => {
   const { home, run, log } = setup();
@@ -508,4 +509,43 @@ test('a corrupt profile ledger makes undo exit 1 with one line', () => {
   assert.equal(r.status, 1);
   assert.match(r.stderr, /corrupt/);
   assert.equal(r.stderr.trim().split('\n').length, 1);
+});
+
+test('apply --json without --yes is a usage error: the plan would not be shown before the question (M4)', () => {
+  const { run, log } = setup();
+  const f = profileFile({ version: 1, settings: { model: 'opus' } });
+  const r = run(['apply', '--json', '--profile', f]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--json needs --yes/);
+  assert.equal(r.stdout, '');
+  assert.equal(run(['apply', '--json', '--dry-run', '--profile', f]).status, 0);
+  assert.deepEqual(readLog(log), []);
+});
+
+test('the apply report ends with what undo will not reverse (M6)', () => {
+  const { run } = setup();
+  const r = run(['apply', '--yes', '--profile', profileFile({ version: 1, settings: { model: 'opus' } })]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes(NOT_UNDONE));
+  const j = run(['apply', '--yes', '--json', '--profile', profileFile({ version: 1, settings: { model: 'haiku' } })]);
+  assert.equal(JSON.parse(j.stdout).notUndone, NOT_UNDONE);
+});
+
+test('undo removes the skill folders it created, not the skills folder or a folder that was there (M2)', () => {
+  const { home, run } = setup();
+  const root = tmp('wbprof-skill-');
+  put(path.join(root, 'skills', 'my-skill', 'SKILL.md'), '---\nname: my-skill\n---\n');
+  put(path.join(root, 'skills', 'my-skill', 'refs', 'a.md'), 'a');
+  put(path.join(root, 'skills', 'old', 'SKILL.md'), 'new');
+  put(path.join(root, 'profile.json'), { version: 1, skills: ['skills/my-skill', 'skills/old'] });
+  const skills = path.join(home, '.claude', 'skills');
+  put(path.join(skills, 'old', 'keep.md'), 'mine');
+  put(path.join(skills, 'other', 'SKILL.md'), 'other');
+  assert.equal(run(['apply', '--yes', '--profile', root]).status, 0);
+  const r = run(['undo', '--yes']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(fs.existsSync(path.join(skills, 'my-skill')), false);
+  assert.deepEqual(fs.readdirSync(path.join(skills, 'old')), ['keep.md']);
+  assert.deepEqual(fs.readdirSync(skills).sort(), ['old', 'other']);
+  assert.match(run(['plan', '--profile', root]).stdout, /add {6}skills:my-skill/);
 });

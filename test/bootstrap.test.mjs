@@ -376,3 +376,20 @@ test('run as a script, main never reads stdin; prompts still read the terminal',
   assert.equal(a.status, 0, a.stderr);
   assert.match(a.stdout, /asked-yes/);
 });
+
+test('check_prereqs on macOS asks xcode-select -p, not git: the /usr/bin/git stub does not count', { skip }, () => {
+  const w = world();
+  stub(w, 'git', '');
+  stub(w, 'xcode-select', '[ "$1" = -p ] && exit 2; exit 0');
+  const r = run(w, 'WB_OS=macos; check_prereqs');
+  assert.equal(r.status, 1);
+  assert.match(r.log, /^xcode-select -p$/m);
+  assert.match(r.log, /^xcode-select --install$/m);
+  assert.match(r.stderr, /command line tools installer has started/);
+  const ok = world();
+  stub(ok, 'git', '');
+  stub(ok, 'xcode-select', 'echo /Library/Developer/CommandLineTools');
+  const r2 = run(ok, 'WB_OS=macos; check_prereqs');
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.doesNotMatch(r2.log, /--install/);
+});
