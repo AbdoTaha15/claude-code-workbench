@@ -2,14 +2,15 @@ import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register, SessionUsage, Timer } from 'claude-code'
 
 import type { HqUsage } from '../types'
+import { demoState } from './demo'
 import { agentTree, applyTaskCall } from './model'
 import { registerCommand, registerView } from './view'
 
 // The panel's state (types/index.d.ts). Bump the `tasks` tag when Task's fields
 // change: what an earlier version kept with the transcript then reads as empty.
-// view.tsx names the same atoms again (its reads must spell them): change both.
+// view.tsx names these three again (its reads must spell them): change both.
+// The pane's `tab` and `selected` are view.tsx's alone.
 export const tasksAtom = atom({ plugin: 'workbench-hq', key: 'tasks' } as const, [], { shape: 'tasks-1' })
-export const tabAtom = atom({ plugin: 'workbench-hq', key: 'tab' } as const, 'both')
 export const agentsAtom = atom({ plugin: 'workbench-hq', key: 'agents' } as const, [])
 export const usageAtom = atom({ plugin: 'workbench-hq', key: 'usage' } as const, { costUsd: 0 })
 
@@ -90,6 +91,11 @@ function startPolling($: EngineInterface): void {
 }
 
 export const register: Register = (on, options) => {
+  // Development only (userConfig `demo_data`, off by default): sample state
+  // like the design mockups, so the drawing can be checked with no subagents.
+  // The real usage figures then leave the sample alone.
+  const isDemo = options.demo_data === true
+
   on('tool.call', { tool: ['TaskCreate', 'TaskUpdate', 'TodoWrite'] }, async ($, e, next) => {
     const ran = await next(e)
     if (ran.deny !== undefined || ran.isError) return ran
@@ -129,6 +135,13 @@ export const register: Register = (on, options) => {
       $.session.usage().catch(() => undefined),
       $.session.model().catch(() => undefined),
     ])
+    if (isDemo) {
+      const demo = demoState(await $.clock.now())
+      await update($, tasksAtom, () => demo.tasks)
+      await update($, agentsAtom, () => demo.agents)
+      await update($, usageAtom, () => demo.usage)
+      return started
+    }
     if (u) await update($, usageAtom, (prev) => keepEffort(usageOf(u, model), prev))
     if (list.some((a) => GOING.has(a.status))) startPolling($)
     return started
@@ -138,6 +151,7 @@ export const register: Register = (on, options) => {
   // limit moves: the tiles stay fresh with no agent running.
   on('session.measure', async ($, e, next) => {
     const measured = await next(e)
+    if (isDemo) return measured
     const model = await $.session.model().catch(() => undefined)
     await update($, usageAtom, (prev) => keepEffort(usageOf(e, model), prev))
     return measured
