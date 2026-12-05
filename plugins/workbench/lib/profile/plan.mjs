@@ -14,7 +14,7 @@ import * as intel from '../steps/intel.mjs';
 // Spec 5.7: store the resolved ${NAME} value (as `claude mcp add` does) rather than the placeholder. Flip to store placeholders.
 export const STORE_RESOLVED_SECRETS = true;
 
-const STEPS = { karpathy, statusline, 'deny-rules': denyRules, intel };
+export const STEPS = { karpathy, statusline, 'deny-rules': denyRules, intel };
 const CONNECTOR_REASON = 'add this connector in claude.ai Settings → Connectors, then sign in with /mcp';
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const item = (section, name, action, ops = [], extra = {}) => ({ section, id: `${section}:${name}`, action, ...extra, ops });
@@ -240,7 +240,7 @@ export function splitCommand(line) {
 }
 
 /** The op for a step's command line, or null when the state already has what it adds (a recorded inverse would undo it). */
-function commandOp(line, state) {
+export function commandOp(line, state) {
   const words = splitCommand(line);
   if (words[0] !== 'claude') return { kind: 'node', command: words };
   const args = words.slice(1);
