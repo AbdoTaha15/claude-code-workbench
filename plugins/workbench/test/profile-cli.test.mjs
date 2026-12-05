@@ -1,0 +1,258 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { validateProfile } from '../lib/profile/schema.mjs';
+
+const CLI = fileURLToPath(new URL('../bin/workbench-profile', import.meta.url));
+const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
+const DEFAULT = fileURLToPath(new URL('../profiles/default.json', import.meta.url));
+
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const put = (file, content) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
+};
+const readLog = (log) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+
+/** A temp home, a fake-claude log, and a runner that spawns the CLI against them. */
+function setup() {
+  const home = tmp('wbprof-home-');
+  const log = path.join(tmp('wbprof-log-'), 'log');
+  const run = (args, extra = {}) =>
+    spawnSync(process.execPath, [CLI, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, WORKBENCH_HOME: home, WORKBENCH_CLAUDE_BIN: FAKE, FAKE_CLAUDE_LOG: log, WORKBENCH_TTY: '/nonexistent/tty', ...extra },
+    });
+  return { home, log, run };
+}
+const profileFile = (obj) => {
+  const f = path.join(tmp('wbprof-p-'), 'profile.json');
+  put(f, obj);
+  return f;
+};
+const MARKET = 'https://github.com/o/r.git';
+const SMALL = { version: 1, marketplaces: [MARKET], plugins: ['p@r'] };
+const settingsOf = (home) => path.join(home, '.claude', 'settings.json');
+
+test('default.json is a valid profile and matches the spec', () => {
+  const p = JSON.parse(fs.readFileSync(DEFAULT, 'utf8'));
+  assert.deepEqual(validateProfile(p), []);
+  assert.deepEqual(p, {
+    version: 1,
+    node: { version: 'lts' },
+    marketplaces: ['https://github.com/AbdoTaha15/claude-code-workbench.git', 'https://github.com/anthropics/claude-plugins-official.git'],
+    plugins: ['workbench-suite@workbench'],
+    workbench: ['karpathy', 'statusline', 'deny-rules'],
+  });
+});
+
+test('plan with no profile lists the default profile items and the update checks', () => {
+  const { run, log } = setup();
+  const r = run(['plan', '--node-default', '22']);
+  assert.equal(r.status, 0, r.stderr);
+  for (const s of ['marketplaces:https://github.com/AbdoTaha15/claude-code-workbench.git', 'marketplaces:https://github.com/anthropics/claude-plugins-official.git', 'plugins:workbench-suite@workbench', 'workbench:karpathy', 'workbench:deny-rules']) {
+    assert.ok(r.stdout.includes(s), `missing ${s} in:\n${r.stdout}`);
+  }
+  assert.match(r.stdout, /Update checks: \d+/);
+  assert.deepEqual(readLog(log), []);
+});
+
+test('plan --json prints items and updateChecks', () => {
+  const { run } = setup();
+  const r = run(['plan', '--profile', profileFile(SMALL), '--json']);
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual(out.items.map((i) => [i.id, i.action]), [['marketplaces:' + MARKET, 'add'], ['plugins:p@r', 'add']]);
+  assert.deepEqual(out.updateChecks[0], { args: ['update'] });
+});
+
+test('plan shows what replaces the owner values and the changed MCP keys', () => {
+  const { home, run } = setup();
+  put(settingsOf(home), { model: 'sonnet' });
+  put(path.join(home, '.claude.json'), { mcpServers: { s: { command: 'old' } } });
+  const f = profileFile({ version: 1, settings: { model: 'opus' }, mcpServers: { s: { command: 'new' } } });
+  const r = run(['plan', '--profile', f]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /\/model: "sonnet" → "opus"/);
+  assert.match(r.stdout, /replaces your value/);
+  assert.match(r.stdout, /changed: command/);
+  assert.match(r.stdout, /1 update/);
+});
+
+test('plan shows skip reasons', () => {
+  const { run } = setup();
+  const f = profileFile({ version: 1, mcpServers: { s: { command: 'x', env: { K: '${WB_UNSET_VAR}' } } } });
+  const r = run(['plan', '--profile', f], { WB_UNSET_VAR: '' });
+  assert.match(r.stdout, /WB_UNSET_VAR is not set/);
+});
+
+test('a bad profile exits 2 with the key path on stderr and nothing else', () => {
+  const { run, log } = setup();
+  const f = profileFile({ version: 1, marketplaces: ['http://insecure.example/x.git'] });
+  for (const cmd of ['plan', 'apply']) {
+    const r = run([cmd, '--profile', f, '--yes']);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /marketplaces/);
+    assert.doesNotMatch(r.stderr, /\n\s+at /);
+  }
+  assert.deepEqual(readLog(log), []);
+});
+
+test('a missing profile file exits 2', () => {
+  const { run } = setup();
+  const r = run(['plan', '--profile', '/nonexistent/p.json']);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /cannot read/);
+});
+
+test('usage errors exit 2', () => {
+  const { run } = setup();
+  assert.equal(run([]).status, 2);
+  assert.equal(run(['bogus']).status, 2);
+  assert.equal(run(['plan', '--wat']).status, 2);
+  assert.equal(run(['plan', '--profile']).status, 2);
+  assert.equal(run(['plan', '--node-manager-found', 'zsh']).status, 2);
+  assert.equal(run(['plan', '--node-default', 'abc']).status, 2);
+});
+
+test('undo and export are recognised but not implemented yet (exit 2)', () => {
+  const { run } = setup();
+  for (const c of ['undo', 'export']) {
+    const r = run([c]);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /not implemented yet/);
+  }
+});
+
+test('--node-manager-found and --node-default drive the node item', () => {
+  const { run } = setup();
+  const f = profileFile({ version: 1, node: { version: 'lts' } });
+  const a = JSON.parse(run(['plan', '--profile', f, '--json', '--node-manager-found', 'fnm', '--node-default', '18']).stdout);
+  assert.equal(a.items[0].action, 'add');
+  assert.deepEqual(a.items[0].ops[0].command, ['fnm', 'install', 'lts-latest']);
+  const b = JSON.parse(run(['plan', '--profile', f, '--json', '--node-manager-found', 'none', '--node-default', '18']).stdout);
+  assert.equal(b.items[0].action, 'skip');
+  const c = JSON.parse(run(['plan', '--profile', f, '--json', '--node-default', '22']).stdout);
+  assert.equal(c.items[0].action, 'present');
+});
+
+test('apply --dry-run prints the plan and runs no claude command', () => {
+  const { run, log, home } = setup();
+  const r = run(['apply', '--dry-run', '--profile', profileFile(SMALL), '--yes']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /plugins:p@r/);
+  assert.deepEqual(readLog(log), []);
+  assert.equal(fs.existsSync(path.join(home, '.claude', 'workbench')), false);
+});
+
+test('apply without --yes and without a terminal exits 3 and changes nothing', () => {
+  const { run, log, home } = setup();
+  const r = run(['apply', '--profile', profileFile({ ...SMALL, settings: { model: 'opus' } })]);
+  assert.equal(r.status, 3);
+  assert.match(r.stderr, /--yes/);
+  assert.deepEqual(readLog(log), []);
+  assert.equal(fs.existsSync(settingsOf(home)), false);
+});
+
+test('apply asks "Apply N changes?" and answering y applies', () => {
+  const { run, log, home } = setup();
+  const tty = path.join(tmp('wbprof-tty-'), 'tty');
+  put(tty, 'y\n');
+  const r = run(['apply', '--profile', profileFile({ version: 1, settings: { model: 'opus' } })], { WORKBENCH_TTY: tty });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(settingsOf(home), 'utf8')).model, 'opus');
+  assert.match(r.stdout, /Applied: 1/);
+  assert.deepEqual(readLog(log).map((a) => a[0]), ['update']);
+});
+
+test('answering n cancels and changes nothing', () => {
+  const { run, log, home } = setup();
+  const tty = path.join(tmp('wbprof-tty-'), 'tty');
+  put(tty, 'n\n');
+  const r = run(['apply', '--profile', profileFile({ version: 1, settings: { model: 'opus' } })], { WORKBENCH_TTY: tty });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Nothing was changed/);
+  assert.deepEqual(readLog(log), []);
+  assert.equal(fs.existsSync(settingsOf(home)), false);
+});
+
+test('apply --yes applies, prints counts and the update checks', () => {
+  const { run, log } = setup();
+  const r = run(['apply', '--yes', '--profile', profileFile(SMALL)], { FAKE_CLAUDE_MARKETS: JSON.stringify([{ name: 'r', source: 'github', repo: 'o/r' }]) });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Applied: 2, skipped: 0, failed: 0/);
+  assert.match(r.stdout, /Update checks: 1 ok, 0 failed/);
+  assert.ok(readLog(log).some((a) => a.join(' ') === `plugin marketplace add ${MARKET} --scope user`));
+});
+
+test('apply with nothing to change does not prompt, still runs update checks; dry-run does not', () => {
+  const { run, log } = setup();
+  const f = profileFile({ version: 1, node: { version: 'lts' } });
+  const r = run(['apply', '--profile', f, '--node-default', '22']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Update checks: 1 ok, 0 failed/);
+  assert.deepEqual(readLog(log), [['update']]);
+  fs.rmSync(log);
+  const d = run(['apply', '--dry-run', '--profile', f, '--node-default', '22']);
+  assert.equal(d.status, 0, d.stderr);
+  assert.deepEqual(readLog(log), []);
+});
+
+test('a failing item gives exit 1 and a one-line error; an MCP update says it restored the old server', () => {
+  const { run, home } = setup();
+  put(path.join(home, '.claude.json'), { mcpServers: { s: { command: 'old' } } });
+  const f = profileFile({ version: 1, mcpServers: { s: { command: 'new' } }, plugins: [] });
+  const r = run(['apply', '--yes', '--profile', f], { FAKE_CLAUDE_FAIL: JSON.stringify({ [`mcp add-json s ${JSON.stringify({ command: 'new' })} -s user`]: 1 }) });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /failed: 1/);
+  assert.match(r.stdout, /mcpServers:s/);
+  assert.match(r.stdout, /\(restored the previous server\)/);
+});
+
+test('--json: the secret value never appears; it is shown as <redacted> (plan and apply)', () => {
+  const { run, home } = setup();
+  const f = profileFile({ version: 1, mcpServers: { s: { command: 'x', env: { K: '${WB_TEST_TOKEN}' } } } });
+  const env = { WB_TEST_TOKEN: 'sekrit-value-123' };
+  const plan = run(['plan', '--json', '--profile', f], env);
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.ok(!plan.stdout.includes('sekrit-value-123'));
+  assert.ok(plan.stdout.includes('<redacted>'));
+  const human = run(['plan', '--profile', f], env);
+  assert.ok(!human.stdout.includes('sekrit-value-123'));
+  const ap = run(['apply', '--yes', '--json', '--profile', f], env);
+  assert.equal(ap.status, 0, ap.stderr);
+  assert.ok(!ap.stdout.includes('sekrit-value-123') && !ap.stderr.includes('sekrit-value-123'));
+  assert.equal(JSON.parse(ap.stdout).applied.length, 1);
+  const ledgers = fs.readdirSync(path.join(home, '.claude', 'workbench')).map((n) => fs.readFileSync(path.join(home, '.claude', 'workbench', n), 'utf8')).join('');
+  assert.ok(!ledgers.includes('sekrit-value-123'));
+});
+
+test('settings under /env and apiKeyHelper are redacted in the plan, with from and to', () => {
+  const { home, run } = setup();
+  put(settingsOf(home), { env: { TOK: 'old-env-secret' }, apiKeyHelper: 'old-helper-cmd' });
+  const f = profileFile({ version: 1, settings: { env: { TOK: 'new-env-secret', NEWV: 'brand-new-secret' }, apiKeyHelper: 'new-helper-cmd', model: 'opus' } });
+  for (const args of [['plan', '--profile', f], ['plan', '--json', '--profile', f], ['apply', '--dry-run', '--profile', f]]) {
+    const r = run(args);
+    assert.equal(r.status, 0, r.stderr);
+    for (const s of ['old-env-secret', 'new-env-secret', 'brand-new-secret', 'old-helper-cmd', 'new-helper-cmd']) assert.ok(!r.stdout.includes(s), `${args.join(' ')} leaked ${s}`);
+    assert.ok(r.stdout.includes('<redacted>'));
+  }
+  // an ordinary setting is still shown
+  assert.ok(run(['plan', '--profile', f]).stdout.includes('/model'));
+});
+
+test('apply --yes with /env settings does not echo the values in its report', () => {
+  const { home, run } = setup();
+  put(settingsOf(home), { env: { TOK: 'old-env-secret' } });
+  const f = profileFile({ version: 1, settings: { env: { TOK: 'new-env-secret' } } });
+  for (const json of [[], ['--json']]) {
+    put(settingsOf(home), { env: { TOK: 'old-env-secret' } });
+    const r = run(['apply', '--yes', ...json, '--profile', f]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.stdout.includes('old-env-secret') && !r.stdout.includes('new-env-secret'));
+  }
+});

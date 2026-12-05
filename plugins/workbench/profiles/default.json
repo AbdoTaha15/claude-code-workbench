@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "node": { "version": "lts" },
+  "marketplaces": ["https://github.com/AbdoTaha15/claude-code-workbench.git", "https://github.com/anthropics/claude-plugins-official.git"],
+  "plugins": ["workbench-suite@workbench"],
+  "workbench": ["karpathy", "statusline", "deny-rules"]
+}
