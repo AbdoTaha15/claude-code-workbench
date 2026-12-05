@@ -12,13 +12,13 @@ It is a mod, which means code that runs inside Claude Code with your permissions
 Phase 3/5 Mockups  ██████░░░░░░ 6/13  now: Building desktop pane      ● 2  ✓ 1  $5.02  5h 34%  o: open
 ```
 
-The phase is bold, the bar is drawn in two colours (done in the accent colour, the rest in a dim track), running agents are blue, finished ones green, failed ones red, and the 5-hour figure turns amber, then red, near its limit. On a narrow terminal the least needed parts drop first. Desktop and VS Code draw the same row with an Svg bar and an "Open HQ" button. Press `o` while the band has the focus, click the button, or type `/workbench-hq` to open the pane.
+The phase is bold, the bar is drawn in two colours (done in the accent colour, the rest in a dim track), running agents are blue, waiting ones amber, finished ones green, failed ones red, and the 5-hour figure turns amber, then red, near its limit. On a narrow terminal the least needed parts drop first. Desktop and VS Code draw the same row with an Svg bar and an "Open HQ" button. Press `o` while the band has the focus, click the button, or type `/workbench-hq` to open the pane.
 
 **Pane** with Agents, Phases and Both tabs (`1`, `2`, `3` while the pane has the focus).
 
 - Terminal: a dense, monospaced table. AGENTS lists the main session and each subagent or teammate under its parent in aligned columns (name, model·effort, tokens, a coloured token sparkline, cost), with a dim "doing" line under each (what it is doing now, and how long it has run). A totals row shows the session cost, a 5-hour usage bar and the weekly figure, then a "by model" spend line. PHASES lists each phase as `✓`, `◐` or `○` with done/total flush right; the phase under way lists its tasks as `[x]`, `[■]` (highlighted, with its agent and time) and `[ ]`.
 - Desktop and VS Code: a phase stepper (dots joined by lines), "Phase 3 of 5 · Mockups", "Now" and "Next"; agent rows you click to expand into a card with what the agent is doing, its figures, an Svg sparkline and its actions; usage tiles on the Agents tab; phase cards on the Phases tab; "This phase" as a checklist on Both.
-- One agent is selected at a time, and only it shows its actions: open its transcript, and stop it (through the `TaskStop` tool). In the terminal, `j`/`k` move the selection, `o` opens the transcript and `s` stops the agent; click or Enter on a name selects it.
+- One agent is selected at a time, and only it shows its actions: open its transcript, and stop it (through the `TaskStop` tool). In the terminal, `j`/`k` move the selection among the agents shown, `o` opens the transcript and `s` stops the agent; click or Enter on a name selects it, and again on the selected one opens its transcript. On Desktop and VS Code a click on an agent opens its card, and a second click closes it.
 
 **Agent rows.** Where Claude Code draws its own agent rows (terminal, VS Code Focus view from 2.1.326), the plugin appends `model·effort  tokens  sparkline  cost`, the sparkline in the agent's status colour. Desktop shows the same without the sparkline.
 
