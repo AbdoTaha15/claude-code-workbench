@@ -8,9 +8,9 @@ import { registerCommand, registerView } from './view'
 
 // The panel's state (types/index.d.ts). Bump the `tasks` tag when Task's fields
 // change: what an earlier version kept with the transcript then reads as empty.
-// view.tsx names the same atoms again (its reads must spell them): change both.
+// view.tsx names these three again (its reads must spell them): change both.
+// The pane's `tab` and `selected` are view.tsx's alone.
 export const tasksAtom = atom({ plugin: 'workbench-hq', key: 'tasks' } as const, [], { shape: 'tasks-1' })
-export const tabAtom = atom({ plugin: 'workbench-hq', key: 'tab' } as const, 'both')
 export const agentsAtom = atom({ plugin: 'workbench-hq', key: 'agents' } as const, [])
 export const usageAtom = atom({ plugin: 'workbench-hq', key: 'usage' } as const, { costUsd: 0 })
 

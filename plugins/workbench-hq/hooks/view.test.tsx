@@ -4,6 +4,7 @@ import type { AgentInfo, On } from 'claude-code'
 
 import type { AgentVM, HqTab, HqUsage, Task } from '../types'
 import { groupPhases } from './model'
+import { barSvg, phaseIconSvg, sparkSvg, stepperSvg } from './svg'
 import { bandText } from './view'
 
 const SURFACES = ['terminal', 'desktop', 'vscode'] as const
@@ -62,7 +63,7 @@ const AGENTS: AgentVM[] = [
 
 const USAGE: HqUsage = { costUsd: 5.02, fiveHourPct: 34, weekPct: 12, model: 'claude-opus', effort: 'xhigh', ctxPct: 25 }
 
-type Seed = { tasks?: unknown; agents?: AgentVM[]; usage?: HqUsage; tab?: HqTab }
+type Seed = { tasks?: unknown; agents?: AgentVM[]; usage?: HqUsage; tab?: HqTab | string; selected?: unknown }
 
 // The plugin's `$.state` as the data hooks would have left it, answered
 // beneath the plugin. A key not seeded (the tab or the selection, in the
@@ -73,6 +74,7 @@ function seed(on: On, s: Seed): void {
   if (s.agents) values.set('agents', s.agents)
   if (s.usage) values.set('usage', s.usage)
   if (s.tab) values.set('tab', s.tab)
+  if (s.selected !== undefined) values.set('selected', s.selected)
   on('state.get', (_, e, next) =>
     e.plugin === PLUGIN && values.has(e.key) ? { value: { value: values.get(e.key), version: 1 } } : next(e),
   )
@@ -125,8 +127,9 @@ const info = (id: string, extra: Partial<AgentInfo> = {}): AgentInfo => ({
   ...extra,
 })
 
-type Found = { type: string; text: string; props: Record<string, unknown> }
-type Finder = { findAll: (q: { type?: string; text?: string | RegExp }) => Promise<Found[]> }
+type Found = { type: string; key?: string | undefined; text: string; props: Record<string, unknown>; children: unknown[] }
+type Finder = { findAll: (q: { type?: string; key?: string; text?: string | RegExp }) => Promise<Found[]> }
+type Node = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
 
 // What the drawing shows as words: its Texts and its Buttons' labels (the
 // remote tree's agent names are Buttons).
@@ -138,6 +141,43 @@ async function shows(ui: Finder, text: string | RegExp): Promise<Found | undefin
 // The Text exactly `text`, for its props.
 async function cell(ui: Finder, text: string): Promise<Found | undefined> {
   return (await ui.findAll({ type: 'Text', text })).find((t) => t.text === text)
+}
+
+// A terminal row's cells: the width of each Box child, and the span they
+// take with the row's gaps.
+function cellsOf(row: Found): { widths: number[]; span: number } {
+  const widths = (row.children as Node[]).map((c) => Number(c.props?.width ?? 0))
+  const gap = Number(row.props.columnGap ?? 0)
+  return { widths, span: widths.reduce((n, w) => n + w, 0) + gap * Math.max(0, widths.length - 1) }
+}
+
+// The table rows of a terminal pane: row Boxes as wide as the body.
+async function tableRows(ui: Finder, columns: number): Promise<Found[]> {
+  return (await ui.findAll({ type: 'Box' })).filter(
+    (b) => b.props.flexDirection === 'row' && b.props.width === columns && /^(agents-head|main|agent-row-|phase-|task-)/.test(b.key ?? ''),
+  )
+}
+
+// What a remote band takes, in cells: its Texts, and the estimates band.tsx
+// uses for an Svg bar (12) and the Open HQ Button (9), with two cells between.
+async function remoteBandCells(ui: Finder): Promise<number> {
+  const texts = await ui.findAll({ type: 'Text' })
+  const parts = texts.length + (await ui.findAll({ type: 'Svg' })).length + (await ui.findAll({ type: 'Button' })).length
+  const svgs = (await ui.findAll({ type: 'Svg' })).length
+  const buttons = (await ui.findAll({ type: 'Button' })).length
+  return texts.reduce((n, t) => n + [...t.text].length, 0) + 12 * svgs + 9 * buttons + 2 * Math.max(0, parts - 1)
+}
+
+// Svg markup that is one well-formed element: every inner tag closed, no
+// figure NaN or infinite, and no line drawn backwards.
+function expectWellFormed(markup: string): void {
+  expect(markup).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"[^>]*>.*<\/svg>$/)
+  expect(markup).not.toMatch(/NaN|Infinity|undefined/)
+  const inner = markup.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, '')
+  for (const tag of inner.match(/<[^>]*>/g) ?? []) expect(tag).toMatch(/^<(rect|circle|line|polyline|path) [^<>]*\/>$/)
+  for (const m of inner.matchAll(/<line x1="([\d.]+)" y1="[\d.]+" x2="([\d.]+)"/g)) {
+    expect(Number(m[2])).toBeGreaterThanOrEqual(Number(m[1]))
+  }
 }
 
 // --- bandText ----------------------------------------------------------------
@@ -555,6 +595,7 @@ const startSession = async ($: Engine, on: On) => {
   on('agent.list', () => ({ value: [] }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1, tokens: 0 }, rateLimits: [], cost: { usd: 0 } } }))
   on('session.model', () => ({ value: 'claude-opus' }))
+  on('session.measure', (_, e) => ({ changed: e.changed }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 }
 
@@ -633,6 +674,206 @@ test('the pane draws what the task hook recorded', async ($, on) => {
     expect(await cell(ui, 'Draft the pane')).toBeDefined()
     expect(await shows(ui, /Mockups/)).toBeDefined()
     if (surface === 'terminal') expect(await cell(ui, '○ 1 Mockups')).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+// --- Widths, alignment, selection, Svg, stored values ---------------------------
+
+test('terminal table rows line up and fit at 80, 48, 30, 28 and 20 columns', async ($, on) => {
+  mock.clock(on, { now: 100_000 })
+  seed(on, { tasks: TASKS, agents: AGENTS, usage: USAGE })
+  for (const columns of [80, 48, 30, 28, 20]) {
+    const ui = await $.ui.mount({ ...PANE(columns, 60), surface: 'terminal' })
+    const rows = await tableRows(ui, columns)
+    expect(rows.length).toBeGreaterThan(8)
+    for (const row of rows) expect(cellsOf(row).span).toBeLessThanOrEqual(columns)
+    // The column titles share every cell width with the main row and each agent's.
+    const head = cellsOf(rows.find((r) => r.key === 'agents-head') as Found).widths
+    for (const row of rows.filter((r) => r.key === 'main' || r.key?.startsWith('agent-row-'))) {
+      expect(cellsOf(row).widths).toEqual(head)
+    }
+    for (const t of await ui.findAll({ type: 'Text' })) expect([...t.text].length).toBeLessThanOrEqual(columns)
+    await ui.unmount()
+  }
+})
+
+test('terminal band keeps its open control longest, after the phase', async ($, on) => {
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  seed(on, { tasks: TASKS, agents: AGENTS, usage: USAGE })
+  const ui = await $.ui.mount({ ...BAND(28), surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: 'open' })).toBeDefined()
+  expect(await shows(ui, /^Phase 3\/5 Mockups$/)).toBeDefined()
+  expect(await cell(ui, '$5.02')).toBeUndefined()
+  await ui.unmount()
+})
+
+test('remote band fits 40, 55 and 70 columns, dropping chips before the phase is cut', async ($, on) => {
+  seed(on, { tasks: TASKS, agents: AGENTS, usage: USAGE })
+  for (const surface of REMOTE) {
+    for (const columns of [40, 55, 70]) {
+      const ui = await $.ui.mount({ ...BAND(columns), surface })
+      expect(await remoteBandCells(ui)).toBeLessThanOrEqual(columns)
+      expect(await cell(ui, 'Phase 3/5 · Mockups')).toBeDefined()
+      expect((await ui.find({ type: 'Button', key: 'open' }))?.props.label).toBe('Open HQ')
+      await ui.unmount()
+    }
+    // With room, every part shows.
+    const wide = await $.ui.mount({ ...BAND(160), surface })
+    expect(await cell(wide, 'now: Building desktop pane')).toBeDefined()
+    expect(await wide.find({ type: 'Svg' })).toBeDefined()
+    expect(await cell(wide, '5h 34%')).toBeDefined()
+    await wide.unmount()
+  }
+})
+
+test('band chips separate waiting (amber) from running (blue)', async ($, on) => {
+  seed(on, { tasks: [], agents: [vm('r'), vm('w', { status: 'waiting' }), vm('i', { status: 'idle' })], usage: USAGE })
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND(120), surface })
+    expect((await cell(ui, '● 1'))?.props.color).toBe('suggestion')
+    expect((await cell(ui, '○ 2'))?.props.color).toBe('warning')
+    await ui.unmount()
+  }
+})
+
+test('pressing the selected agent: the terminal opens its transcript, the remote card closes', async ($, on) => {
+  mock.clock(on, { now: 100_000 })
+  const views: unknown[] = []
+  on('ui.view', (_, e) => {
+    views.push(e)
+    return { value: {} }
+  })
+  seed(on, { tasks: [], agents: AGENTS, usage: USAGE, tab: 'agents' })
+  const term = await $.ui.mount({ ...PANE(80, 40), surface: 'terminal' })
+  await term.press({ key: 'agent-a1' })
+  expect(views).toEqual([{ agentId: 'a1' }])
+  expect(await cell(term, 'enter: select, again: open')).toBeDefined()
+  await term.unmount()
+  for (const surface of REMOTE) {
+    const ui = await $.ui.mount({ ...PANE(80, 40), surface })
+    await ui.press({ key: 'agent-a1' })
+    expect(await ui.find({ type: 'Button', key: 'open-a1' })).toBeUndefined()
+    expect(await cell(ui, 'Working on a1')).toBeUndefined()
+    await ui.press({ key: 'agent-a1' })
+    expect(await ui.find({ type: 'Button', key: 'open-a1' })).toBeDefined()
+    await ui.unmount()
+  }
+  expect(views).toHaveLength(1)
+})
+
+test('j and k walk only the agents drawn', async ($, on) => {
+  mock.clock(on, { now: 100_000 })
+  const many = Array.from({ length: 12 }, (_, i) => vm(`m${i}`, { name: `agent-${i}` }))
+  seed(on, { tasks: [], agents: many, usage: USAGE, tab: 'agents' })
+  const ui = await $.ui.mount({ ...PANE(80, 20), surface: 'terminal' })
+  const drawn = (await ui.findAll({ type: 'Button' })).filter((b) => b.key?.startsWith('agent-')).length
+  expect(drawn).toBeLessThan(12)
+  for (let i = 0; i < drawn + 2; i++) {
+    await ui.press({ key: 'next' })
+    expect((await ui.findAll({ type: 'Button' })).some((b) => b.key?.startsWith('open-'))).toBe(true)
+  }
+  await ui.press({ key: 'prev' })
+  expect((await ui.findAll({ type: 'Button' })).some((b) => b.key?.startsWith('open-'))).toBe(true)
+  await ui.unmount()
+})
+
+test('a stored tab or selection that makes no sense draws the defaults', async ($, on) => {
+  mock.clock(on, { now: 100_000 })
+  seed(on, { tasks: TASKS, agents: AGENTS, usage: USAGE, tab: 'sideways', selected: 42 })
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE(80, 60), surface })
+    // Both sections, and the first running agent selected.
+    expect(await shows(ui, /Mockups/)).toBeDefined()
+    expect(await shows(ui, /explorer/)).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'open-a1' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('a stored selection no longer listed falls back to the first running agent', async ($, on) => {
+  mock.clock(on, { now: 100_000 })
+  seed(on, { tasks: [], agents: AGENTS, usage: USAGE, tab: 'agents', selected: 'gone' })
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...PANE(80, 40), surface })
+    expect(await ui.find({ type: 'Button', key: 'stop-a1' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('Svg markup is well formed for no, one, some and many phases', () => {
+  const phase = (state: 'done' | 'active' | 'pending') => ({ name: 'p', done: 0, total: 1, state, tasks: [] })
+  for (const n of [0, 1, 5, 15, 25]) {
+    const phases = Array.from({ length: n }, (_, i) => phase(i < n / 3 ? 'done' : i < n / 2 ? 'active' : 'pending'))
+    const markup = stepperSvg(phases)
+    expectWellFormed(markup)
+    expect((markup.match(/<circle/g) ?? []).length).toBe(n)
+  }
+  for (const f of [-1, 0, 0.46, 1, 2, Number.NaN]) expectWellFormed(barSvg(f, 120, 6))
+  for (const s of ['', '▁', '▁▃▅█', 'xyz']) expectWellFormed(sparkSvg(s, '#000'))
+  for (const st of ['done', 'active', 'pending'] as const) expectWellFormed(phaseIconSvg(st))
+})
+
+test('past 15 phases the remote pane drops the stepper for its heading', async ($, on) => {
+  mock.clock(on, { now: 100_000 })
+  const tasks = Array.from({ length: 20 }, (_, i) => task(`${i}`, `P${i}`, i < 3 ? 'completed' : 'pending'))
+  seed(on, { tasks, agents: [], usage: USAGE, tab: 'phases' })
+  for (const surface of REMOTE) {
+    const ui = await $.ui.mount({ ...PANE(80, 60), surface })
+    expect((await ui.findAll({ type: 'Svg' })).some((s) => /^Phases:/.test(String(s.props.alt)))).toBe(false)
+    expect(await cell(ui, 'Phase 4 of 20 · P3')).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('the remote pane fits a 20-column body', async ($, on) => {
+  mock.clock(on, { now: 100_000 })
+  seed(on, { tasks: TASKS, agents: AGENTS, usage: USAGE })
+  for (const surface of REMOTE) {
+    for (const tab of ['agents', 'phases', 'both'] as const) {
+      const ui = await $.ui.mount({ ...PANE(20, 60), surface })
+      await ui.press({ key: `tab-${tab}` })
+      for (const t of await ui.findAll({ type: 'Text' })) expect([...t.text].length).toBeLessThanOrEqual(20)
+      for (const b of await ui.findAll({ type: 'Button' })) expect([...b.text].length).toBeLessThanOrEqual(20)
+      await ui.unmount()
+    }
+  }
+})
+
+test('demo_data on: the real usage figures leave the sample alone', { options: { demo_data: true } }, async ($, on) => {
+  await startSession($, on)
+  await $.session.measure({ context: { window: 1, tokens: 0 }, rateLimits: [], cost: { usd: 9.99 }, changed: ['cost'] })
+  const ui = await $.ui.mount({ ...BAND(160), surface: 'terminal' })
+  expect(await cell(ui, '$5.02')).toBeDefined()
+  expect(await cell(ui, '$9.99')).toBeUndefined()
+  await ui.unmount()
+})
+
+test('demo_data off: the usage figures reach the band', async ($, on) => {
+  seed(on, { tasks: TASKS })
+  await startSession($, on)
+  await $.session.measure({ context: { window: 1, tokens: 0 }, rateLimits: [], cost: { usd: 9.99 }, changed: ['cost'] })
+  const ui = await $.ui.mount({ ...BAND(160), surface: 'terminal' })
+  expect(await cell(ui, '$9.99')).toBeDefined()
+  await ui.unmount()
+})
+
+test('AgentRow on a narrow row: figures cut, never wrapped; no model or sparkline; no zero tokens', async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine row</Text>
+  })
+  const props = {
+    ...info('a1', { model: 'claude-sonnet', effort: 'high', tokenCount: 0, tokenSamples: [0, 5, 10], cost: { usd: 0.42 } }),
+    rowIds: ['a1'],
+    isHidden: false,
+    columns: 40,
+  }
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ plugin: PLUGIN, surface, component: 'AgentRow', requestId: 'a1', props })
+    const figures = (await ui.findAll({ type: 'Text' })).filter((t) => t.text !== 'engine row')
+    expect(figures.map((t) => t.text)).toEqual(['  $0.42'])
+    for (const t of figures) expect(t.props.wrap).toBe('truncate-end')
     await ui.unmount()
   }
 })
