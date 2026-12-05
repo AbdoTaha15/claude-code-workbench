@@ -6,6 +6,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { validateProfile } from '../lib/profile/schema.mjs';
+import { applyPlan } from '../lib/profile/apply.mjs';
+import { recordAndWriteJson } from '../lib/ledger.mjs';
+import { loadProfileLedger } from '../lib/profile/profile-ledger.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/workbench-profile', import.meta.url));
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
@@ -119,13 +122,11 @@ test('usage errors exit 2', () => {
   assert.equal(run(['plan', '--node-default', 'abc']).status, 2);
 });
 
-test('undo and export are recognised but not implemented yet (exit 2)', () => {
+test('export is recognised but not implemented yet (exit 2)', () => {
   const { run } = setup();
-  for (const c of ['undo', 'export']) {
-    const r = run([c]);
-    assert.equal(r.status, 2);
-    assert.match(r.stderr, /not implemented yet/);
-  }
+  const r = run(['export']);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /not implemented yet/);
 });
 
 test('--node-manager-found and --node-default drive the node item', () => {
@@ -255,4 +256,165 @@ test('apply --yes with /env settings does not echo the values in its report', ()
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!r.stdout.includes('old-env-secret') && !r.stdout.includes('new-env-secret'));
   }
+});
+
+// ---- undo ----
+
+const wbDir = (home) => path.join(home, '.claude', 'workbench');
+const setupLedgerOf = (home) => path.join(wbDir(home), 'ledger.json');
+const profileLedgerOf = (home) => path.join(wbDir(home), 'profile-ledger.json');
+const MARKETS = JSON.stringify([{ name: 'r', source: 'github', repo: 'o/r' }]);
+const NOT_UNDONE = 'Not undone: Claude Code and plugin version updates, Node installs, PATH entries, shell lines, global tools.';
+
+test('undo --yes restores the replaced setting, keeps other keys, uninstalls the plugin and empties both ledgers', async () => {
+  const { home, run, log } = setup();
+  put(settingsOf(home), { model: 'sonnet', keep: { me: true } });
+  const f = profileFile({ ...SMALL, settings: { model: 'opus' } });
+  const ap = run(['apply', '--yes', '--profile', f], { FAKE_CLAUDE_MARKETS: MARKETS });
+  assert.equal(ap.status, 0, ap.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(settingsOf(home), 'utf8')).model, 'opus');
+  fs.rmSync(log);
+
+  const r = run(['undo', '--yes']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsOf(home), 'utf8')), { model: 'sonnet', keep: { me: true } });
+  const calls = readLog(log).map((a) => a.join(' '));
+  assert.deepEqual(calls, ['plugin uninstall p@r -s user', 'plugin marketplace remove r --scope user']);
+  assert.deepEqual((await loadProfileLedger(home)).entries, []);
+  assert.equal(fs.existsSync(setupLedgerOf(home)), false);
+  assert.ok(r.stdout.includes('plugin uninstall p@r -s user'));
+  assert.ok(r.stdout.includes('/model'));
+  assert.ok(r.stdout.includes(NOT_UNDONE));
+  // a second undo has nothing to do
+  const again = run(['undo']);
+  assert.equal(again.status, 0, again.stderr);
+  assert.match(again.stdout, /Nothing to undo\./);
+});
+
+test('undo with nothing recorded prints "Nothing to undo." without asking, exit 0', () => {
+  const { run, log } = setup();
+  const r = run(['undo']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Nothing to undo\./);
+  assert.deepEqual(readLog(log), []);
+});
+
+test('undo --dry-run shows the plan and the Not undone line and changes nothing', () => {
+  const { home, run, log } = setup();
+  put(settingsOf(home), { model: 'sonnet' });
+  const f = profileFile({ ...SMALL, settings: { model: 'opus' } });
+  run(['apply', '--yes', '--profile', f], { FAKE_CLAUDE_MARKETS: MARKETS });
+  fs.rmSync(log);
+  const before = fs.readFileSync(profileLedgerOf(home), 'utf8');
+  const r = run(['undo', '--dry-run']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(r.stdout.includes('plugin uninstall p@r -s user'));
+  assert.ok(r.stdout.includes('/model'));
+  assert.ok(r.stdout.includes(NOT_UNDONE));
+  assert.deepEqual(readLog(log), []);
+  assert.equal(JSON.parse(fs.readFileSync(settingsOf(home), 'utf8')).model, 'opus');
+  assert.equal(fs.readFileSync(profileLedgerOf(home), 'utf8'), before);
+});
+
+test('undo without --yes and without a terminal exits 3 and changes nothing; answering n cancels', () => {
+  const { home, run, log } = setup();
+  run(['apply', '--yes', '--profile', profileFile({ ...SMALL, settings: { model: 'opus' } })], { FAKE_CLAUDE_MARKETS: MARKETS });
+  fs.rmSync(log);
+  const r = run(['undo']);
+  assert.equal(r.status, 3);
+  assert.match(r.stderr, /--yes/);
+  const tty = path.join(tmp('wbprof-tty-'), 'tty');
+  put(tty, 'n\n');
+  const n = run(['undo'], { WORKBENCH_TTY: tty });
+  assert.equal(n.status, 0, n.stderr);
+  assert.match(n.stdout, /Nothing was changed/);
+  assert.deepEqual(readLog(log), []);
+  assert.equal(JSON.parse(fs.readFileSync(settingsOf(home), 'utf8')).model, 'opus');
+});
+
+test('undo leaves an entry /workbench:setup recorded for a step name the profile also used (R4)', async () => {
+  const { home, run } = setup();
+  const settings = settingsOf(home);
+  // recorded by /workbench:setup: no profile record
+  await recordAndWriteJson(home, { step: 'deny-rules', file: settings, pointer: '/permissions/deny', value: ['Bash(rm -rf *)'], mode: 'append-unique' });
+  // the profile then applies a workbench step with the same name that also touches an already-set value (a no-op) and a new pointer
+  const steps = {
+    'deny-rules': {
+      plan: () => ({
+        step: 'deny-rules',
+        writes: [
+          { kind: 'json', file: settings, pointer: '/permissions/deny', value: ['Bash(rm -rf *)'], mode: 'append-unique' },
+          { kind: 'json', file: settings, pointer: '/permissions/ask', value: ['Bash(git push *)'], mode: 'append-unique' },
+        ],
+        commands: [],
+        notes: [],
+      }),
+    },
+  };
+  const item = { section: 'workbench', id: 'workbench:deny-rules', action: 'add', ops: [{ kind: 'step', step: 'deny-rules' }] };
+  const res = await applyPlan({ items: [item], updateChecks: [] }, { home, env: process.env, steps, runNode: () => ({ status: 0 }) });
+  assert.deepEqual(res.failed, []);
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')).permissions, { deny: ['Bash(rm -rf *)'], ask: ['Bash(git push *)'] });
+
+  const r = run(['undo', '--yes']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')).permissions, { deny: ['Bash(rm -rf *)'] });
+  const sl = JSON.parse(fs.readFileSync(setupLedgerOf(home), 'utf8'));
+  assert.deepEqual(sl.entries.map((e) => [e.step, e.pointer]), [['deny-rules', '/permissions/deny']]);
+  const pl = await loadProfileLedger(home);
+  assert.deepEqual([pl.stepEntries, pl.workbenchSteps], [[], []]);
+});
+
+test('a failing inverse is reported and kept, the rest still undoes, exit 1', async () => {
+  const { home, run, log } = setup();
+  put(settingsOf(home), { model: 'sonnet' });
+  run(['apply', '--yes', '--profile', profileFile({ ...SMALL, settings: { model: 'opus' } })], { FAKE_CLAUDE_MARKETS: MARKETS });
+  fs.rmSync(log);
+  const r = run(['undo', '--yes'], { FAKE_CLAUDE_FAIL: JSON.stringify({ 'plugin uninstall p@r -s user': 1 }) });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /failed .*plugin uninstall p@r -s user: fake claude: failing/);
+  assert.ok(r.stdout.includes(NOT_UNDONE));
+  assert.deepEqual(readLog(log).map((a) => a.join(' ')), ['plugin uninstall p@r -s user', 'plugin marketplace remove r --scope user']);
+  assert.equal(JSON.parse(fs.readFileSync(settingsOf(home), 'utf8')).model, 'sonnet');
+  const left = (await loadProfileLedger(home)).entries;
+  assert.deepEqual(left.map((e) => e.inverse), [['plugin', 'uninstall', 'p@r', '-s', 'user']]);
+  // fixing the cause and running again finishes the job
+  const again = run(['undo', '--yes']);
+  assert.equal(again.status, 0, again.stdout + again.stderr);
+  assert.deepEqual((await loadProfileLedger(home)).entries, []);
+});
+
+test('undo keeps a setup entry it cannot revert and exits 1', async () => {
+  const { home, run } = setup();
+  put(settingsOf(home), { model: 'sonnet' });
+  run(['apply', '--yes', '--profile', profileFile({ version: 1, settings: { model: 'opus' } })]);
+  fs.writeFileSync(settingsOf(home), '{ not json');
+  const r = run(['undo', '--yes']);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /skipped /);
+  assert.equal(JSON.parse(fs.readFileSync(setupLedgerOf(home), 'utf8')).entries.length, 1);
+});
+
+test('undo output never shows a secret', async () => {
+  const { run, home } = setup();
+  const f = profileFile({ version: 1, mcpServers: { s: { command: 'x', env: { K: '${WB_TEST_TOKEN}' } } } });
+  const env = { WB_TEST_TOKEN: 'sekrit-value-123' };
+  run(['apply', '--yes', '--profile', f], env);
+  const d = run(['undo', '--dry-run'], env);
+  const r = run(['undo', '--yes'], env);
+  for (const x of [d, r]) {
+    assert.equal(x.status, 0, x.stderr);
+    assert.ok(!x.stdout.includes('sekrit-value-123') && !x.stderr.includes('sekrit-value-123'));
+  }
+  assert.ok(d.stdout.includes('mcp remove s'));
+  assert.deepEqual((await loadProfileLedger(home)).entries, []);
+});
+
+test('a corrupt profile ledger makes undo exit 1 with one line', () => {
+  const { home, run } = setup();
+  put(profileLedgerOf(home), '{nope');
+  const r = run(['undo', '--yes']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /corrupt/);
+  assert.equal(r.stderr.trim().split('\n').length, 1);
 });

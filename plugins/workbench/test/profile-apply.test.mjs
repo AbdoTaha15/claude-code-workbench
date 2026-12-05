@@ -173,12 +173,52 @@ test('a workbench step is planned again at apply time: preview ops ignored, writ
   assert.deepEqual(sl.entries.map((e) => e.step), ['fake', 'fake']);
   const pl = await loadProfileLedger(home);
   assert.deepEqual(pl.workbenchSteps, ['fake']);
+  assert.deepEqual(pl.stepEntries, [
+    { kind: 'json', step: 'fake', file: settings, pointer: '/x' },
+    { kind: 'file', step: 'fake', file: script, pointer: null },
+  ]);
   assert.deepEqual(pl.entries.map((e) => [e.id, e.section, e.step, e.command, e.inverse]), [
     ['workbench:fake', 'workbench', 'fake', ['plugin', 'install', 'q@m'], ['plugin', 'uninstall', 'q@m', '-s', 'user']],
   ]);
   assert.deepEqual(readLog(log), [['plugin', 'install', 'q@m']]);
   assert.deepEqual(ran, [['tool', '--flag']]);
   assert.deepEqual(r.applied[0].actual.map((o) => o.kind), ['json', 'file', 'claude', 'node']);
+});
+
+test('a workbench step whose writes are all no-ops records neither the step nor its entries', async () => {
+  const { home, env } = setup();
+  const settings = path.join(home, '.claude', 'settings.json');
+  put(settings, { x: 1 });
+  const steps = { noop: { plan: () => ({ step: 'noop', writes: [{ kind: 'json', file: settings, pointer: '/x', value: 1, mode: 'set' }], commands: [], notes: ['already set'] }) } };
+  const item = { section: 'workbench', id: 'workbench:noop', action: 'add', ops: [{ kind: 'step', step: 'noop' }] };
+  const r = await applyPlan({ items: [item], updateChecks: [] }, { home, env: env(), runNode: okNode, steps });
+  assert.deepEqual(r.failed, []);
+  const pl = await loadProfileLedger(home);
+  assert.deepEqual([pl.workbenchSteps, pl.stepEntries], [[], []]);
+});
+
+test('only the writes that changed something are recorded as step entries', async () => {
+  const { home, env } = setup();
+  const settings = path.join(home, '.claude', 'settings.json');
+  put(settings, { x: 1 });
+  const steps = {
+    mixed: {
+      plan: () => ({
+        step: 'mixed',
+        writes: [
+          { kind: 'json', file: settings, pointer: '/x', value: 1, mode: 'set' },
+          { kind: 'json', file: settings, pointer: '/y', value: 2, mode: 'set' },
+        ],
+        commands: [],
+        notes: [],
+      }),
+    },
+  };
+  const item = { section: 'workbench', id: 'workbench:mixed', action: 'add', ops: [{ kind: 'step', step: 'mixed' }] };
+  await applyPlan({ items: [item], updateChecks: [] }, { home, env: env(), runNode: okNode, steps });
+  const pl = await loadProfileLedger(home);
+  assert.deepEqual(pl.stepEntries, [{ kind: 'json', step: 'mixed', file: settings, pointer: '/y' }]);
+  assert.deepEqual(pl.workbenchSteps, ['mixed']);
 });
 
 test('a workbench step with nothing left to run at apply time is skipped with its first note', async () => {

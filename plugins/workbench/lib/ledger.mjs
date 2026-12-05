@@ -76,7 +76,7 @@ function validate(ledger) {
   return ledger;
 }
 
-async function loadLedger(home) {
+export async function loadLedger(home) {
   const raw = await readIfExists(ledgerPath(home));
   if (raw === null) return { version: 1, entries: [] };
   let parsed;

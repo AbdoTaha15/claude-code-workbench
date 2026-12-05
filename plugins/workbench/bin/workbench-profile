@@ -9,6 +9,7 @@ import { readState } from '../lib/profile/state.mjs';
 import { planProfile } from '../lib/profile/plan.mjs';
 import { applyPlan } from '../lib/profile/apply.mjs';
 import { NoTtyError, confirm } from '../lib/profile/prompt.mjs';
+import { NOT_UNDONE, countUndo, formatUndoPlan, formatUndoReport, planUndo, runUndo } from '../lib/profile/undo.mjs';
 import { countChanges, formatPlan, formatReport, redactPlan, redactResult } from '../lib/profile/format.mjs';
 
 const usage =
@@ -92,12 +93,43 @@ async function apply({ flags, home }) {
   return result.failed.length ? 1 : 0;
 }
 
+async function undo({ flags, home }) {
+  const p = await planUndo(home);
+  const json = flags['--json'];
+  const n = countUndo(p);
+  if (n === 0) {
+    out(json ? JSON.stringify({ nothingToUndo: true }) : 'Nothing to undo.');
+    return 0;
+  }
+  const listed = { commands: p.commands.map((e) => e.inverse), changes: p.changes.map((e) => ({ kind: e.kind, file: e.file, step: e.step, ...(e.kind === 'json' ? { pointer: e.pointer } : {}) })) };
+  if (flags['--dry-run']) {
+    out(json ? JSON.stringify({ ...listed, notUndone: NOT_UNDONE }, null, 2) : `${formatUndoPlan(p)}\n\n${NOT_UNDONE}`);
+    return 0;
+  }
+  if (!json) out(formatUndoPlan(p));
+  let yes;
+  try {
+    yes = await confirm(`Undo ${n} ${n === 1 ? 'change' : 'changes'}? [y/N]`, { yes: flags['--yes'], ttyPath: process.env.WORKBENCH_TTY || undefined });
+  } catch (e) {
+    if (!(e instanceof NoTtyError)) throw e;
+    process.stderr.write(`workbench-profile: ${e.message}. Nothing was changed. Re-run with --yes, or in a terminal.\n`);
+    return 3;
+  }
+  if (!yes) {
+    out(json ? JSON.stringify({ cancelled: true }) : 'Cancelled. Nothing was changed.');
+    return 0;
+  }
+  const result = await runUndo(p, { home, env: process.env });
+  out(json ? JSON.stringify({ ...result, notUndone: NOT_UNDONE }, null, 2) : formatUndoReport(result));
+  return result.failed.length || result.skipped.length ? 1 : 0;
+}
+
 const notImplemented = (name) => () => {
   throw new UsageError(`${name} is not implemented yet`);
 };
 
-// Tasks 7 and 8 replace the two placeholders with the real undo and export.
-const COMMANDS = { plan, apply, undo: notImplemented('undo'), export: notImplemented('export') };
+// Task 8 replaces the export placeholder.
+const COMMANDS = { plan, apply, undo, export: notImplemented('export') };
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));

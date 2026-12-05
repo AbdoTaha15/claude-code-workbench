@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runClaude, quoteForCmd } from '../lib/profile/claude.mjs';
-import { recordCommand, recordStep, loadProfileLedger, removeEntry } from '../lib/profile/profile-ledger.mjs';
+import { recordCommand, recordStep, recordStepEntry, removeStepEntries, loadProfileLedger, removeEntry } from '../lib/profile/profile-ledger.mjs';
 import { LedgerError, workbenchDir } from '../lib/ledger.mjs';
 
 const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
@@ -67,7 +67,7 @@ test('quoteForCmd refuses arguments cmd.exe cannot carry safely', () => {
 
 test('profile ledger round-trips an entry with mode 0600', async () => {
   const h = tmp();
-  assert.deepEqual(await loadProfileLedger(h), { version: 1, entries: [], workbenchSteps: [] });
+  assert.deepEqual(await loadProfileLedger(h), { version: 1, entries: [], workbenchSteps: [], stepEntries: [] });
   const e = { id: 'plugin:a@b', section: 'plugins', step: 'profile:plugins', command: ['plugin', 'install', 'a@b'], inverse: ['plugin', 'uninstall', 'a@b'] };
   await recordCommand(h, e);
   const l = await loadProfileLedger(h);
@@ -101,6 +101,37 @@ test('recordStep appends a step once', async () => {
   await recordStep(h, 'deny-rules');
   assert.deepEqual((await loadProfileLedger(h)).workbenchSteps, ['statusline', 'deny-rules']);
   assert.equal(JSON.parse(fs.readFileSync(ledgerFile(h), 'utf8')).version, 1);
+});
+
+test('recordStepEntry is unique by kind, step, file and pointer; file entries store a null pointer', async () => {
+  const h = tmp();
+  const a = { kind: 'json', step: 'deny-rules', file: '/f/settings.json', pointer: '/permissions/deny' };
+  await recordStepEntry(h, a);
+  await recordStepEntry(h, a);
+  await recordStepEntry(h, { ...a, pointer: '/permissions/ask' });
+  await recordStepEntry(h, { kind: 'file', step: 'statusline', file: '/f/statusline.sh', pointer: undefined });
+  assert.deepEqual((await loadProfileLedger(h)).stepEntries, [a, { ...a, pointer: '/permissions/ask' }, { kind: 'file', step: 'statusline', file: '/f/statusline.sh', pointer: null }]);
+});
+
+test('removeStepEntries forgets identities and the step names nothing uses any more', async () => {
+  const h = tmp();
+  const a = { kind: 'json', step: 'deny-rules', file: '/f/s.json', pointer: '/p' };
+  const b = { kind: 'file', step: 'statusline', file: '/f/sl.sh', pointer: null };
+  await recordStep(h, 'deny-rules');
+  await recordStep(h, 'statusline');
+  await recordStepEntry(h, a);
+  await recordStepEntry(h, b);
+  await removeStepEntries(h, [a]);
+  const l = await loadProfileLedger(h);
+  assert.deepEqual(l.stepEntries, [b]);
+  assert.deepEqual(l.workbenchSteps, ['statusline']);
+});
+
+test('a ledger with a bad stepEntries is corrupt', async () => {
+  const h = tmp();
+  fs.mkdirSync(workbenchDir(h), { recursive: true });
+  fs.writeFileSync(ledgerFile(h), JSON.stringify({ version: 1, entries: [], stepEntries: [{ kind: 'json' }] }));
+  await assert.rejects(loadProfileLedger(h), LedgerError);
 });
 
 test('a corrupt profile ledger throws LedgerError', async () => {

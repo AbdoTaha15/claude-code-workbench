@@ -4,8 +4,8 @@
 // Secret-bearing `mcp add-json` JSON never reaches a ledger or the returned report.
 import { spawnSync } from 'node:child_process';
 import { MAX_BUFFER, findCmdShim, quoteForCmd, runClaude } from './claude.mjs';
-import { loadProfileLedger, recordCommand, recordStep } from './profile-ledger.mjs';
-import { recordAndWriteFile, recordAndWriteJson, undoAll } from '../ledger.mjs';
+import { loadProfileLedger, recordCommand, recordStep, recordStepEntry } from './profile-ledger.mjs';
+import { loadLedger, recordAndWriteFile, recordAndWriteJson, undoAll } from '../ledger.mjs';
 import { marketplaceKey, readState } from './state.mjs';
 import { STEPS, commandOp } from './plan.mjs';
 
@@ -107,19 +107,32 @@ async function runStep(name, ctx, rec, notes, actual) {
   const mod = ctx.steps[name];
   if (!mod) throw new Error(`unknown workbench step "${name}"`);
   const p = mod.plan({ home: ctx.home, cwd: ctx.home, pathEnv: ctx.pathEnv, areas: [] });
-  if (p.writes.length) await recordStep(ctx.home, name);
-  for (const w of p.writes) {
-    const op =
-      w.kind === 'file'
-        ? { kind: 'file', file: w.file, content: w.value, executable: !!w.executable, step: name }
-        : { kind: 'json', file: w.file, pointer: w.pointer, value: w.value, mode: w.mode, step: name };
-    await runOp(op, ctx, rec, notes);
-    actual.push(op);
-  }
-  const state = readState(ctx.home);
-  for (const op of p.commands.map((c) => commandOp(c, state)).filter(Boolean)) {
-    await runOp(op, ctx, { ...rec, step: name }, notes);
-    actual.push(op);
+  let changed = false;
+  try {
+    for (const w of p.writes) {
+      const op =
+        w.kind === 'file'
+          ? { kind: 'file', file: w.file, content: w.value, executable: !!w.executable, step: name }
+          : { kind: 'json', file: w.file, pointer: w.pointer, value: w.value, mode: w.mode, step: name };
+      // A write that is already in place adds no setup-ledger entry: the profile did not make it, so undo must not touch it.
+      const before = (await loadLedger(ctx.home)).entries.length;
+      await runOp(op, ctx, rec, notes);
+      const entries = (await loadLedger(ctx.home)).entries;
+      if (entries.length > before) {
+        const e = entries[entries.length - 1];
+        await recordStepEntry(ctx.home, { kind: e.kind, step: e.step, file: e.file, pointer: e.pointer });
+        changed = true;
+      }
+      actual.push(op);
+    }
+    const state = readState(ctx.home);
+    for (const op of p.commands.map((c) => commandOp(c, state)).filter(Boolean)) {
+      await runOp(op, ctx, { ...rec, step: name }, notes);
+      changed = true;
+      actual.push(op);
+    }
+  } finally {
+    if (changed) await recordStep(ctx.home, name);
   }
   return p.notes ?? [];
 }
