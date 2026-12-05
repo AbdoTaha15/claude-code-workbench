@@ -10,6 +10,7 @@ import { validateProfile } from '../lib/profile/schema.mjs';
 import { recordAndWriteJson } from '../lib/ledger.mjs';
 
 const CLI = fileURLToPath(new URL('../bin/workbench-profile', import.meta.url));
+const FAKE = fileURLToPath(new URL('./fixtures/fake-claude.mjs', import.meta.url));
 const HOME = path.join(os.tmpdir(), 'wbexp-home-x');
 const state = (over = {}) => ({ marketplaces: [], plugins: [], mcpServers: {}, settings: {}, skills: [], ...over });
 
@@ -91,7 +92,8 @@ test('marketplaces, plugins, skills, workbench steps', () => {
 function cli() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wbexp-h-'));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wbexp-o-'));
-  const run = (args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { ...process.env, WORKBENCH_HOME: home } });
+  // never the real claude: apply runs `claude update` as an update check
+  const run = (args) => spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { ...process.env, WORKBENCH_HOME: home, WORKBENCH_CLAUDE_BIN: FAKE } });
   return { home, dir, run };
 }
 
@@ -154,4 +156,96 @@ test('CLI: a step-added deny rule is excluded, a ledger entry for another file i
   const file = path.join(dir, 'p.json');
   assert.equal(run(['export', '--out', file]).status, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).settings, { permissions: { deny: ['Bash(mine)'] }, theme: 'dark' });
+});
+
+// ---- secrets outside env and headers (I3) ----
+
+test('an MCP url loses its credentials and query string, with a note naming the server and the field', () => {
+  const { profile, notes, dropped } = exportProfile(
+    state({
+      mcpServers: {
+        q: { type: 'http', url: 'https://mcp.example.com/mcp?api_key=tok_abcdef#frag' },
+        u: { type: 'sse', url: 'https://user:tok_secret@mcp.example.com/sse' },
+        ok: { type: 'http', url: 'https://mcp.example.com/plain' },
+      },
+    }),
+    { home: HOME },
+  );
+  assert.equal(profile.mcpServers.q.url, 'https://mcp.example.com/mcp');
+  assert.equal(profile.mcpServers.u.url, 'https://mcp.example.com/sse');
+  assert.equal(profile.mcpServers.ok.url, 'https://mcp.example.com/plain');
+  assert.ok(!JSON.stringify(profile).match(/tok_abcdef|tok_secret|user:/));
+  assert.ok(notes.some((n) => /mcpServers\/q: url/.test(n) && /query string/.test(n)));
+  assert.ok(notes.some((n) => /mcpServers\/u: url/.test(n) && /credentials/.test(n)));
+  assert.ok(!notes.some((n) => /mcpServers\/ok/.test(n)));
+  assert.deepEqual(dropped, []);
+});
+
+test('an MCP server whose args look like they hold a secret is dropped and listed', () => {
+  const servers = {
+    flag: { command: 'npx', args: ['-y', 'some-mcp', '--api-key', 'sk-live-123456'] },
+    eq: { command: 'npx', args: ['some-mcp', '--token=ghp_abc123'] },
+    pw: { command: 'srv', args: ['--password', 'hunter2x'] },
+    secret: { command: 'srv', args: ['-s', 'x', '--client-secret', 'cs_1'] },
+    envlike: { command: 'srv', args: ['GITHUB_TOKEN=ghp_zzz'] },
+    bearer: { command: 'srv', args: ['--header', 'Bearer abc.def'] },
+    fine: { command: 'npx', args: ['-y', 'some-mcp', '--port', '3000', 'MODE=fast', '--api-key', '${API_KEY}'] },
+  };
+  const { profile, dropped } = exportProfile(state({ mcpServers: servers }), { home: HOME });
+  assert.deepEqual(Object.keys(profile.mcpServers), ['fine']);
+  assert.deepEqual(
+    dropped.sort(),
+    ['bearer', 'envlike', 'eq', 'flag', 'pw', 'secret'].map((n) => `mcpServers/${n} (args look like they hold a secret)`).sort(),
+  );
+  assert.ok(!JSON.stringify(profile).match(/sk-live|ghp_|hunter2x|cs_1|abc\.def/));
+});
+
+test('every exported MCP server comes with a note that command, args and url are copied as they are', () => {
+  const { notes } = exportProfile(state({ mcpServers: { a: { command: 'x' } } }), { home: HOME });
+  assert.ok(notes.some((n) => /command, args and url/.test(n) && /check/i.test(n)));
+  assert.ok(!exportProfile(state(), { home: HOME }).notes.some((n) => /command, args and url/.test(n)));
+});
+
+test('a marketplace URL loses its credentials, with a note', () => {
+  const { profile, notes } = exportProfile(
+    state({ marketplaces: [{ name: 'm', key: 'url:https://host.example/o/r.git', source: { source: 'git', url: 'https://user:tok_9@host.example/o/r.git' } }] }),
+    { home: HOME },
+  );
+  assert.deepEqual(profile.marketplaces, ['https://host.example/o/r.git']);
+  assert.ok(notes.some((n) => /marketplaces\/m/.test(n) && /credentials/.test(n)));
+  assert.deepEqual(validateProfile(profile), []);
+});
+
+// ---- export after apply (I4) ----
+
+test('CLI: export right after applying a profile gives the profile\'s settings back', () => {
+  const { home, dir, run } = cli();
+  const sf = path.join(home, '.claude', 'settings.json');
+  fs.mkdirSync(path.dirname(sf), { recursive: true });
+  fs.writeFileSync(sf, JSON.stringify({ theme: 'dark', permissions: { deny: ['Owner(rule)'] } }));
+  const prof = path.join(dir, 'in.json');
+  const settings = { model: 'opus', cleanupPeriodDays: 30, permissions: { deny: ['Profile(rule)'], defaultMode: 'plan' } };
+  fs.writeFileSync(prof, JSON.stringify({ version: 1, settings }));
+  const ap = run(['apply', '--profile', prof, '--yes']);
+  assert.equal(ap.status, 0, ap.stdout + ap.stderr);
+  const file = path.join(dir, 'out.json');
+  const r = run(['export', '--out', file]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).settings, {
+    theme: 'dark',
+    model: 'opus',
+    cleanupPeriodDays: 30,
+    permissions: { deny: ['Owner(rule)', 'Profile(rule)'], defaultMode: 'plan' },
+  });
+});
+
+test('CLI: a deny rule a workbench step added while a profile ran it is still left out', async () => {
+  const { home, dir, run } = cli();
+  const sf = path.join(home, '.claude', 'settings.json');
+  fs.mkdirSync(path.dirname(sf), { recursive: true });
+  fs.writeFileSync(sf, JSON.stringify({ permissions: { deny: ['Bash(mine)'] } }));
+  await recordAndWriteJson(home, { step: 'deny-rules', file: sf, pointer: '/permissions/deny', value: ['Read(.env)'], mode: 'append-unique', origin: 'profile' });
+  const file = path.join(dir, 'p.json');
+  assert.equal(run(['export', '--out', file]).status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).settings, { permissions: { deny: ['Bash(mine)'] } });
 });

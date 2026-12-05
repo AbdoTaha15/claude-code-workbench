@@ -1,5 +1,7 @@
 // Turns the machine's user-wide state into a profile. Pure: no file access, no process state.
-// Secrets never leave: MCP env and header values become ${NAME} placeholders.
+// Secrets never leave on purpose: MCP env and header values become ${NAME} placeholders, credentials and query strings
+// are cut from URLs, and an MCP server whose args look like they hold a secret is dropped and listed. Anything else in
+// command, args and url is copied as it is, and the notes say so.
 import { isDeepStrictEqual } from 'node:util';
 
 const STEPS = ['karpathy', 'statusline', 'deny-rules', 'intel'];
@@ -15,6 +17,49 @@ function httpsUrl(text) {
   } catch {
     return null;
   }
+}
+
+/** `text` without user:password@ (and, with `query`, without ?query and #fragment); `cut` lists what went. Unparsable: as is. */
+function stripUrl(text, { query = false } = {}) {
+  let u;
+  try {
+    u = new URL(text);
+  } catch {
+    return { url: text, cut: [] };
+  }
+  const cut = [];
+  if (u.username || u.password) {
+    u.username = '';
+    u.password = '';
+    cut.push('credentials');
+  }
+  if (query && (u.search || u.hash)) {
+    u.search = '';
+    u.hash = '';
+    cut.push('query string');
+  }
+  return { url: cut.length ? u.toString() : text, cut };
+}
+
+// Option names and NAME=value names that usually carry a secret.
+const SECRET_NAME = /(api[-_]?key|apikey|token|secret|passw(or)?d|pwd|credential|private[-_]?key|access[-_]?key|^key$|^auth$)/i;
+const isPlaceholder = (v) => /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(v);
+
+/** True when `args` holds a value after a --api-key/--token/--secret/--password style option, NAME=value with such a name, or "Bearer ...". */
+export function argsLookSecret(args) {
+  if (!Array.isArray(args)) return false;
+  const strs = args.map((a) => (typeof a === 'string' ? a : ''));
+  return strs.some((a, i) => {
+    if (/^bearer\s/i.test(a.trim())) return true;
+    const opt = /^--?([A-Za-z][\w.-]*)(?:=(.*))?$/s.exec(a);
+    if (opt) {
+      if (!SECRET_NAME.test(opt[1])) return false;
+      const value = opt[2] ?? strs[i + 1];
+      return typeof value === 'string' && value !== '' && !(opt[2] === undefined && value.startsWith('-')) && !isPlaceholder(value);
+    }
+    const kv = /^([A-Za-z_][\w.-]*)=(.+)$/s.exec(a);
+    return !!kv && SECRET_NAME.test(kv[1]) && !isPlaceholder(kv[2]);
+  });
 }
 
 /** The https URL a marketplace was added from, keeping its case, or null when it has none. */
@@ -112,8 +157,13 @@ export function exportProfile(state, { home, ledgerSteps = [], ledgerChanges = [
   const urls = [];
   for (const m of state.marketplaces ?? []) {
     const u = marketplaceUrl(m);
-    if (u === null) dropped.push(`marketplaces/${m.name}`);
-    else urls.push(u);
+    if (u === null) {
+      dropped.push(`marketplaces/${m.name}`);
+      continue;
+    }
+    const { url, cut } = stripUrl(u);
+    if (cut.length) notes.push(`marketplaces/${m.name}: removed the ${cut.join(' and ')} from its URL; the owner must be able to fetch it without them.`);
+    urls.push(url);
   }
   const marketplaces = [...new Set(urls)];
   if (marketplaces.length) profile.marketplaces = marketplaces;
@@ -132,10 +182,22 @@ export function exportProfile(state, { home, ledgerSteps = [], ledgerChanges = [
       dropped.push(`mcpServers/${name}`);
       continue;
     }
+    if (argsLookSecret(s.args)) {
+      dropped.push(`mcpServers/${name} (args look like they hold a secret)`);
+      continue;
+    }
+    if (typeof s.url === 'string') {
+      const { url, cut } = stripUrl(s.url, { query: true });
+      if (cut.length) notes.push(`mcpServers/${name}: url lost its ${cut.join(' and ')} (they can hold a secret); put a key in headers with a \${NAME} placeholder.`);
+      s.url = url;
+    }
     mcp[name] = s;
   }
   if (Object.keys(mcp).length) profile.mcpServers = mcp;
-  if (redacted) notes.push('Secret values were replaced with ${NAME} placeholders; set those variables before applying the profile.');
+  if (redacted) notes.push('MCP env and header values were replaced with ${NAME} placeholders; set those variables before applying the profile.');
+  if (Object.keys(mcp).length) {
+    notes.push('MCP command, args and url are copied as they are (only clear secrets are caught): check them before you commit or share the profile.');
+  }
 
   if (state.skills?.length) {
     profile.skills = state.skills.map((n) => `skills/${n}`);
