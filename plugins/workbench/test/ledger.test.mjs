@@ -401,3 +401,19 @@ test('undo removes hq-root when it clears the workbench folder, even when it kee
   assert.equal(fs.existsSync(path.join(dir, 'hq-root')), false);
   assert.equal(fs.existsSync(path.join(dir, 'ledger.json')), false);
 });
+
+test('undoAll with "only" reverts just the matching entries and keeps the rest in the ledger', async () => {
+  const h = home();
+  const f = seed(h, original());
+  await recordAndWriteJson(h, { step: 'profile:settings', file: f, pointer: '/model', value: 'y', mode: 'set' });
+  await recordAndWriteJson(h, { step: 'statusline', file: f, pointer: '/statusLine', value: { type: 'command', command: 'wb' }, mode: 'set' });
+  const only = (e) => e.step === 'profile:settings';
+  const dry = await undoAll(h, { apply: false, only });
+  assert.deepEqual(dry.plan.map((e) => e.step), ['profile:settings']);
+  const r = await undoAll(h, { apply: true, only });
+  assert.deepEqual(r.reverted.map((e) => e.step), ['profile:settings']);
+  assert.equal(readJson(f).model, 'x');
+  assert.deepEqual(readJson(f).statusLine, { type: 'command', command: 'wb' });
+  const left = readJson(path.join(workbenchDir(h), 'ledger.json')).entries;
+  assert.deepEqual(left.map((e) => e.step), ['statusline']);
+});

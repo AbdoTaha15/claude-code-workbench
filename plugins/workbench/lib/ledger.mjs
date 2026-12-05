@@ -14,7 +14,7 @@ const ledgerPath = (home) => path.join(workbenchDir(home), 'ledger.json');
 const enoent = (e) => e?.code === 'ENOENT';
 
 /** Write via a temp file in the same directory plus rename. Follows a symlinked target instead of replacing it. */
-async function atomicWrite(file, data, mode) {
+export async function atomicWrite(file, data, mode) {
   let target = file;
   try {
     target = await fs.realpath(file);
@@ -168,9 +168,9 @@ async function revertEntry(e) {
  * is no longer valid JSON, or a plain file was edited after setup) is reported in `skipped` and stays in the ledger.
  * The ledger is rewritten after each revert; problems after that point come back in `warnings`, not as a throw.
  */
-export async function undoAll(home, { apply }) {
+export async function undoAll(home, { apply, only } = {}) {
   const ledger = await loadLedger(home);
-  const plan = [...ledger.entries].reverse();
+  const plan = [...ledger.entries].reverse().filter((e) => !only || only(e));
   if (!apply) return { reverted: [], skipped: [], plan, warnings: [] };
   const reverted = [];
   const skipped = [];
@@ -193,7 +193,10 @@ export async function undoAll(home, { apply }) {
       skipped.push({ entry, reason: e.message });
     }
   }
-  if (skipped.length === 0) {
+  if (only) {
+    // a filtered undo leaves the folder alone (the profile ledger lives there); drop only an emptied setup ledger
+    if (skipped.length === 0 && remaining.length === 0) await fs.rm(ledgerPath(home), { force: true }).catch(() => {});
+  } else if (skipped.length === 0) {
     const dir = workbenchDir(home);
     const inside = (f) => !path.relative(dir, f).startsWith('..');
     try {
