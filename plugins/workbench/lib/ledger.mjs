@@ -198,16 +198,15 @@ export async function undoAll(home, { apply, only } = {}) {
     if (skipped.length === 0 && remaining.length === 0) await fs.rm(ledgerPath(home), { force: true }).catch(() => {});
   } else if (skipped.length === 0) {
     const dir = workbenchDir(home);
-    const inside = (f) => !path.relative(dir, f).startsWith('..');
+    const keep = new Set(reverted.filter((e) => e.kind === 'file' && e.existed).map((e) => path.resolve(e.file)));
     try {
-      if (reverted.some((e) => e.kind === 'file' && e.existed && inside(e.file))) {
-        // a file that existed before setup was put back inside our folder: keep it, remove only what is ours
-        await fs.rm(ledgerPath(home), { force: true });
-        await fs.rm(path.join(dir, 'hq-root'), { force: true });
-        await fs.rmdir(dir).catch(() => {});
-      } else {
-        await fs.rm(dir, { recursive: true, force: true });
+      // remove only what setup owns; a restored pre-existing file and other tools' files (profile ledger) stay
+      for (const f of [ledgerPath(home), path.join(dir, 'hq-root'), path.join(dir, 'statusline.sh')]) {
+        if (!keep.has(path.resolve(f))) await fs.rm(f, { force: true });
       }
+      await fs.rmdir(dir).catch((e) => {
+        if (e.code !== 'ENOTEMPTY' && e.code !== 'ENOENT') throw e;
+      });
     } catch (e) {
       warnings.push(`could not remove ${dir}: ${e.message}`);
     }

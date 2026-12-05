@@ -417,3 +417,37 @@ test('undoAll with "only" reverts just the matching entries and keeps the rest i
   const left = readJson(path.join(workbenchDir(h), 'ledger.json')).entries;
   assert.deepEqual(left.map((e) => e.step), ['statusline']);
 });
+
+test('plain undo keeps profile-ledger.json and the folder, removing only setup files', async () => {
+  const h = home();
+  const f = seed(h, original());
+  await recordAndWriteJson(h, { step: 's', file: f, pointer: '/model', value: 'y', mode: 'set' });
+  fs.writeFileSync(path.join(workbenchDir(h), 'hq-root'), '/x\n');
+  fs.writeFileSync(path.join(workbenchDir(h), 'profile-ledger.json'), '{"version":1,"entries":[]}\n');
+  const r = await undoAll(h, { apply: true });
+  assert.equal(r.skipped.length, 0);
+  assert.equal(readJson(f).model, 'x');
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'ledger.json')), false);
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'hq-root')), false);
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'profile-ledger.json')), true);
+});
+
+test('undoAll with "only" that removes the last entry deletes ledger.json and keeps the folder', async () => {
+  const h = home();
+  const f = seed(h, original());
+  await recordAndWriteJson(h, { step: 'profile:settings', file: f, pointer: '/model', value: 'y', mode: 'set' });
+  fs.writeFileSync(path.join(workbenchDir(h), 'hq-root'), '/x\n');
+  const r = await undoAll(h, { apply: true, only: (e) => e.step === 'profile:settings' });
+  assert.equal(r.reverted.length, 1);
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'ledger.json')), false);
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'hq-root')), true);
+});
+
+test('undoAll with "only" leaves the folder alone when other entries remain', async () => {
+  const h = home();
+  const f = seed(h, original());
+  await recordAndWriteJson(h, { step: 'a', file: f, pointer: '/model', value: 'y', mode: 'set' });
+  await recordAndWriteJson(h, { step: 'b', file: f, pointer: '/env/A', value: '2', mode: 'set' });
+  await undoAll(h, { apply: true, only: (e) => e.step === 'a' });
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'ledger.json')), true);
+});

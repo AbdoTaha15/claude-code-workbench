@@ -53,11 +53,16 @@ test('runClaude honours WORKBENCH_CLAUDE_BIN and does not use a shell', () => {
   assert.deepEqual(JSON.parse(fs.readFileSync(log, 'utf8')), ['mcp', 'remove', 'a;touch pwned', '-s', 'user']);
 });
 
-test('quoteForCmd quotes spaces, quotes and cmd metacharacters', () => {
+test('quoteForCmd quotes spaces and cmd metacharacters', () => {
   assert.equal(quoteForCmd(['plugin', 'list']), 'plugin list');
-  assert.equal(quoteForCmd(['mcp', 'add-json', 'n', '{"a": "b c"}']), 'mcp add-json n "{""a"": ""b c""}"');
+  assert.equal(quoteForCmd(['mcp', 'add-json', 'n', '{a: b c}']), 'mcp add-json n "{a: b c}"');
   assert.equal(quoteForCmd(['a&b', '']), '"a&b" ""');
-  assert.equal(quoteForCmd(['100%']), '"100%%"');
+});
+
+test('quoteForCmd refuses arguments cmd.exe cannot carry safely', () => {
+  for (const bad of ['100%', '%PATH%', 'a"b', 'a\nb', 'a\rb']) {
+    assert.throws(() => quoteForCmd(['mcp', bad]), /refused: argument cannot be passed safely through cmd.exe/);
+  }
 });
 
 test('profile ledger round-trips an entry with mode 0600', async () => {

@@ -8,10 +8,11 @@ export const ALLOWED = ['plugin', 'mcp', 'auth', 'update', '--version'];
 
 /** Quote args for `cmd.exe /d /s /c` (Windows .cmd shims only). Pure; unit-tested on any platform. */
 export function quoteForCmd(args) {
+  if (args.some((a) => /[%"\r\n]/.test(a))) throw new Error('refused: argument cannot be passed safely through cmd.exe');
   return args
     .map((a) => {
-      if (a !== '' && !/[\s"&|<>^%()!]/.test(a)) return a;
-      return `"${a.replaceAll('%', '%%').replaceAll('"', '""')}"`;
+      if (a !== '' && !/[\s&|<>^()!]/.test(a)) return a;
+      return `"${a}"`;
     })
     .join(' ');
 }
