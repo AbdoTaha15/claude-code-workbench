@@ -61,6 +61,8 @@ declare module 'claude-code' {
       tab: HqTab
       agents: AgentVM[]
       usage: HqUsage
+      // The agent the pane has selected (its id); "" for none yet.
+      selected: string
     }
   }
 }

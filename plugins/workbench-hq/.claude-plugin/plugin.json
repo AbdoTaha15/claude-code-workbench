@@ -4,5 +4,13 @@
   "description": "Workbench HQ: a live panel of tasks and agents.",
   "license": "MIT",
   "engines": { "claude-code": ">=2.1.334" },
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "demo_data": {
+      "type": "boolean",
+      "title": "Demo data (development)",
+      "description": "Development only: fill the band and pane with sample phases, tasks, agents and usage instead of the session's own. Leave off.",
+      "default": false
+    }
+  }
 }
