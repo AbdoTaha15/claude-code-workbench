@@ -29,8 +29,10 @@ test('a terminal that cannot be opened throws NoTtyError', async () => {
   await assert.rejects(confirm('ok?', { ttyPath: '/nonexistent/tty' }), (e) => e instanceof NoTtyError && e.name === 'NoTtyError');
 });
 
-test('Windows uses CONIN$ and CONOUT$; others use the one path', () => {
-  assert.deepEqual(ttyPaths('/dev/tty', 'win32'), { input: 'CONIN$', output: 'CONOUT$' });
-  assert.deepEqual(ttyPaths('/dev/tty', 'linux'), { input: '/dev/tty', output: '/dev/tty' });
-  assert.deepEqual(ttyPaths('/x/y', 'win32'), { input: '/x/y', output: '/x/y' });
+test('Windows opens the console devices \\\\.\\CONIN$ and \\\\.\\CONOUT$ (output read-write); others use the one path', () => {
+  // A bare "CONIN$" is a plain file name to Node on Windows (ENOENT), and the console output must be opened 'r+':
+  // opened for append, writes to it fail (EBADF) or create a file named CONOUT$.
+  assert.deepEqual(ttyPaths('/dev/tty', 'win32'), { input: '\\\\.\\CONIN$', output: '\\\\.\\CONOUT$', outFlags: 'r+' });
+  assert.deepEqual(ttyPaths('/dev/tty', 'linux'), { input: '/dev/tty', output: '/dev/tty', outFlags: 'a' });
+  assert.deepEqual(ttyPaths('/x/y', 'win32'), { input: '/x/y', output: '/x/y', outFlags: 'a' });
 });

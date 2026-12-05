@@ -10,10 +10,14 @@ export class NoTtyError extends Error {
   }
 }
 
-/** The files to read the answer from and write the question to. Windows has no /dev/tty: CONIN$ and CONOUT$. */
+/**
+ * The files to read the answer from and write the question to, and the flags to open the second with. Windows has
+ * no /dev/tty: the console devices \\.\CONIN$ and \\.\CONOUT$ (a bare "CONIN$" is an ordinary file name to Node),
+ * and the console output must be opened read-write; opened for append, a write to it fails.
+ */
 export function ttyPaths(ttyPath = DEFAULT_TTY, platform = process.platform) {
-  if (platform === 'win32' && ttyPath === DEFAULT_TTY) return { input: 'CONIN$', output: 'CONOUT$' };
-  return { input: ttyPath, output: ttyPath };
+  if (platform === 'win32' && ttyPath === DEFAULT_TTY) return { input: '\\\\.\\CONIN$', output: '\\\\.\\CONOUT$', outFlags: 'r+' };
+  return { input: ttyPath, output: ttyPath, outFlags: 'a' };
 }
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -46,12 +50,12 @@ function readLine(fd) {
  */
 export async function confirm(question, { yes = false, ttyPath = DEFAULT_TTY } = {}) {
   if (yes) return true;
-  const { input, output } = ttyPaths(ttyPath);
+  const { input, output, outFlags } = ttyPaths(ttyPath);
   let inFd;
   let outFd;
   try {
     inFd = fs.openSync(input, 'r');
-    outFd = fs.openSync(output, 'a');
+    outFd = fs.openSync(output, outFlags);
   } catch (e) {
     if (inFd !== undefined) fs.closeSync(inFd);
     throw new NoTtyError(`there is no terminal to ask on (${e.code || e.message})`);
