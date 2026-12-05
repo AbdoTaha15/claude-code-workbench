@@ -52,7 +52,7 @@ test('denylisted settings keys are absent; deny and ask are kept', () => {
 test('ledger-written pointers are excluded', () => {
   const { profile } = exportProfile(state({ settings: { model: 'opus', theme: 'dark', a: { b: 1, c: 2 } } }), {
     home: HOME,
-    ledgerPointers: ['/theme', '/a/b'],
+    ledgerChanges: [{ pointer: '/theme', mode: 'set' }, { pointer: '/a/b', mode: 'set' }],
   });
   assert.deepEqual(profile.settings, { model: 'opus', a: { c: 2 } });
 });
@@ -67,15 +67,20 @@ test('the smallest enclosing leaf holding the home path is dropped and listed', 
 });
 
 test('marketplaces, plugins, skills, workbench steps', () => {
-  const { profile, notes } = exportProfile(
+  const { profile, notes, dropped } = exportProfile(
     state({
-      marketplaces: [{ name: 'a', key: 'github:o/r' }, { name: 'b', key: 'url:https://example.com/m.git' }],
+      marketplaces: [
+        { name: 'a', key: 'github:o/r', source: { source: 'github', repo: 'Own/Repo' } },
+        { name: 'b', key: 'url:https://example.com/m', source: { source: 'url', url: 'https://Example.com/M.git' } },
+        { name: 'c', key: 'url:', source: { source: 'directory', path: '/x' } },
+      ],
       plugins: ['p@a'],
       skills: ['mine'],
     }),
     { home: HOME, ledgerSteps: ['karpathy', 'lsp', 'intel', 'karpathy', 'memory-scaffold'] },
   );
-  assert.deepEqual(profile.marketplaces, ['https://github.com/o/r.git', 'https://example.com/m.git']);
+  assert.deepEqual(profile.marketplaces, ['https://github.com/Own/Repo.git', 'https://Example.com/M.git']);
+  assert.deepEqual(dropped, ['marketplaces/c']);
   assert.deepEqual(profile.plugins, ['p@a']);
   assert.deepEqual(profile.skills, ['skills/mine']);
   assert.deepEqual(profile.workbench, ['karpathy', 'intel']);
@@ -111,4 +116,42 @@ test('export --out writes pretty JSON, reports dropped, refuses to overwrite wit
   assert.equal(again.status, 2);
   assert.match(again.stderr, /exists; pass --force to replace it/);
   assert.equal(run(['export', '--out', file, '--force']).status, 0);
+});
+
+test('a home path in an object key or MCP server name is dropped and listed', () => {
+  const { profile, dropped } = exportProfile(
+    state({ settings: { m: { [`${HOME}/p`]: true, ok: 1 }, solo: { [`${HOME}/q`]: true } }, mcpServers: { [`${HOME}/srv`]: { command: 'x' }, ok: { command: 'y' } } }),
+    { home: HOME },
+  );
+  assert.deepEqual(profile.settings, { m: { ok: 1 } });
+  assert.deepEqual(Object.keys(profile.mcpServers), ['ok']);
+  assert.deepEqual(dropped.sort(), [`/m/${HOME.replace(/\//g, '~1')}~1p`, `/solo/${HOME.replace(/\//g, '~1')}~1q`, `mcpServers/${HOME}/srv`].sort());
+});
+
+test('a home path inside an env or header value does not drop the server (it is redacted)', () => {
+  const { profile, dropped } = exportProfile(state({ mcpServers: { a: { command: 'x', env: { P: `${HOME}/z` }, headers: { H: `${HOME}` } } } }), { home: HOME });
+  assert.deepEqual(profile.mcpServers.a, { command: 'x', env: { P: '${P}' }, headers: { H: '${H}' } });
+  assert.deepEqual(dropped, []);
+});
+
+test('deny rules the step added are removed; the owner\'s own stay', () => {
+  const { profile } = exportProfile(state({ settings: { permissions: { deny: ['Read(.env)', 'Bash(mine)'] } } }), {
+    home: HOME,
+    ledgerChanges: [{ pointer: '/permissions/deny', mode: 'append-unique', added: ['Read(.env)'] }],
+  });
+  assert.deepEqual(profile.settings, { permissions: { deny: ['Bash(mine)'] } });
+});
+
+test('CLI: a step-added deny rule is excluded, a ledger entry for another file is ignored', async () => {
+  const { home, dir, run } = cli();
+  const sf = path.join(home, '.claude', 'settings.json');
+  fs.mkdirSync(path.dirname(sf), { recursive: true });
+  fs.writeFileSync(sf, JSON.stringify({ permissions: { deny: ['Bash(mine)'] }, theme: 'dark' }));
+  await recordAndWriteJson(home, { step: 'deny-rules', file: sf, pointer: '/permissions/deny', value: ['Read(.env)'], mode: 'append-unique' });
+  const other = path.join(home, 'other.json');
+  fs.writeFileSync(other, '{}');
+  await recordAndWriteJson(home, { step: 'karpathy', file: other, pointer: '/theme', value: 'x', mode: 'set' });
+  const file = path.join(dir, 'p.json');
+  assert.equal(run(['export', '--out', file]).status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).settings, { permissions: { deny: ['Bash(mine)'] }, theme: 'dark' });
 });

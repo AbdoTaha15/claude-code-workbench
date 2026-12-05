@@ -1,5 +1,7 @@
 // Turns the machine's user-wide state into a profile. Pure: no file access, no process state.
 // Secrets never leave: MCP env and header values become ${NAME} placeholders.
+import { isDeepStrictEqual } from 'node:util';
+
 const STEPS = ['karpathy', 'statusline', 'deny-rules', 'intel'];
 const DENY_TOP = ['env', 'apiKeyHelper', 'hooks', 'statusLine', 'enabledPlugins', 'extraKnownMarketplaces'];
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -7,10 +9,40 @@ const esc = (k) => String(k).replace(/~/g, '~0').replace(/\//g, '~1');
 const unesc = (s) => s.replace(/~1/g, '/').replace(/~0/g, '~');
 const snake = (s) => s.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase();
 
-function marketplaceUrl(key) {
-  if (key.startsWith('github:')) return `https://github.com/${key.slice(7)}.git`;
-  if (key.startsWith('url:') && key.length > 4) return key.slice(4);
+function httpsUrl(text) {
+  try {
+    return new URL(text).protocol === 'https:' ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The https URL a marketplace was added from, keeping its case, or null when it has none. */
+function marketplaceUrl(m) {
+  const src = m.source;
+  if (src && typeof src === 'object') {
+    if (typeof src.url === 'string') return httpsUrl(src.url.trim());
+    if (typeof src.repo === 'string' && /^[^/\s]+\/[^/\s]+$/.test(src.repo.trim())) return `https://github.com/${src.repo.trim().replace(/\.git$/i, '')}.git`;
+    return null;
+  }
+  if (typeof m.key === 'string' && m.key.startsWith('github:')) return `https://github.com/${m.key.slice(7)}.git`;
+  if (typeof m.key === 'string' && m.key.startsWith('url:')) return httpsUrl(m.key.slice(4));
   return null;
+}
+
+/** Remove exactly the values a step appended to the array at `pointer`; the owner's own values stay. */
+function removeAdded(doc, pointer, added) {
+  let cur = doc;
+  for (const p of pointer.split('/').slice(1).map(unesc)) {
+    if (cur === null || typeof cur !== 'object' || !(p in cur)) return;
+    cur = cur[p];
+  }
+  if (!Array.isArray(cur)) return;
+  for (const v of added) {
+    const i = cur.findIndex((x) => isDeepStrictEqual(x, v));
+    if (i >= 0) cur.splice(i, 1);
+  }
+  if (cur.length === 0) removePointer(doc, pointer);
 }
 
 function removePointer(doc, pointer) {
@@ -49,6 +81,11 @@ function dropHome(node, needles, base, dropped) {
   } else {
     for (const k of Object.keys(node)) {
       const v = node[k];
+      if (needles.some((n) => k.includes(n))) {
+        dropped.push(`${base}/${esc(k)}`);
+        delete node[k];
+        continue;
+      }
       if (!hit(v)) continue;
       if (v !== null && typeof v === 'object') {
         dropHome(v, needles, `${base}/${esc(k)}`, dropped);
@@ -62,7 +99,7 @@ function dropHome(node, needles, base, dropped) {
 }
 
 /** `state` is what readState returns. Result: { profile, dropped, notes }. */
-export function exportProfile(state, { home, ledgerSteps = [], ledgerPointers = [] }) {
+export function exportProfile(state, { home, ledgerSteps = [], ledgerChanges = [] }) {
   const dropped = [];
   const notes = [];
   const needles = [...new Set([home, JSON.stringify(home).slice(1, -1)])].filter(Boolean);
@@ -72,22 +109,28 @@ export function exportProfile(state, { home, ledgerSteps = [], ledgerPointers = 
   };
   const profile = { version: 1 };
 
-  const marketplaces = [...new Set((state.marketplaces ?? []).map((m) => marketplaceUrl(m.key)).filter(Boolean))];
+  const urls = [];
+  for (const m of state.marketplaces ?? []) {
+    const u = marketplaceUrl(m);
+    if (u === null) dropped.push(`marketplaces/${m.name}`);
+    else urls.push(u);
+  }
+  const marketplaces = [...new Set(urls)];
   if (marketplaces.length) profile.marketplaces = marketplaces;
   if (state.plugins?.length) profile.plugins = [...state.plugins];
 
   const mcp = {};
   let redacted = false;
   for (const [name, server] of Object.entries(state.mcpServers ?? {})) {
-    if (hasHome(server)) {
-      dropped.push(`mcpServers/${name}`);
-      continue;
-    }
     const s = structuredClone(server);
     for (const [field, toName] of [['env', (k) => k], ['headers', snake]]) {
       if (!isObj(s[field])) continue;
       for (const k of Object.keys(s[field])) s[field][k] = `\${${toName(k)}}`;
       if (Object.keys(s[field]).length) redacted = true;
+    }
+    if (needles.some((n) => name.includes(n)) || hasHome(s)) {
+      dropped.push(`mcpServers/${name}`);
+      continue;
     }
     mcp[name] = s;
   }
@@ -102,9 +145,9 @@ export function exportProfile(state, { home, ledgerSteps = [], ledgerPointers = 
   const settings = structuredClone(state.settings ?? {});
   for (const k of DENY_TOP) delete settings[k];
   removePointer(settings, '/permissions/allow');
-  for (const p of ledgerPointers) {
-    if (/^\/permissions\/(deny|ask)(\/|$)/.test(p)) continue; // kept: the profile's own deny-rules step does not replace the owner's rules
-    removePointer(settings, p);
+  for (const c of ledgerChanges) {
+    if (c.mode === 'append-unique') removeAdded(settings, c.pointer, c.added ?? []);
+    else if (!/^\/permissions\/(deny|ask)(\/|$)/.test(c.pointer)) removePointer(settings, c.pointer);
   }
   if (isObj(settings.permissions) && Object.keys(settings.permissions).length === 0) delete settings.permissions;
   dropHome(settings, needles, '', dropped);

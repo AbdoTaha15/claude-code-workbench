@@ -27,8 +27,8 @@ test('reads marketplaces with their keys', () => {
     n: { source: { source: 'url', url: 'https://example.com/a.git' } },
   });
   assert.deepEqual(readState(home).marketplaces, [
-    { name: 'm', key: 'github:o/r' },
-    { name: 'n', key: 'url:https://example.com/a' },
+    { name: 'm', key: 'github:o/r', source: { source: 'github', repo: 'O/R' } },
+    { name: 'n', key: 'url:https://example.com/a', source: { source: 'url', url: 'https://example.com/a.git' } },
   ]);
 });
 test('reads only user-scope plugins', () => {

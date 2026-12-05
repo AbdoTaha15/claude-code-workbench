@@ -4,10 +4,11 @@
 // Exit codes: 0 done or nothing to do; 1 some items failed; 2 usage or profile error; 3 confirmation needed, no terminal.
 import fs from 'node:fs';
 import os from 'node:os';
-import { validateProfile } from '../lib/profile/schema.mjs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ProfileError, currentOs, loadProfile, mergeForOs } from '../lib/profile/schema.mjs';
+import { ProfileError, currentOs, loadProfile, mergeForOs, validateProfile } from '../lib/profile/schema.mjs';
 import { exportProfile } from '../lib/profile/export.mjs';
+import { settingsFile } from '../lib/steps/util.mjs';
 import { loadLedger } from '../lib/ledger.mjs';
 import { readState } from '../lib/profile/state.mjs';
 import { planProfile } from '../lib/profile/plan.mjs';
@@ -136,7 +137,9 @@ async function exportCmd({ flags, home }) {
   const { profile, dropped, notes } = exportProfile(readState(home), {
     home,
     ledgerSteps: ledger.entries.map((e) => e.step).filter(Boolean),
-    ledgerPointers: ledger.entries.filter((e) => e.kind === 'json').map((e) => e.pointer),
+    ledgerChanges: ledger.entries
+      .filter((e) => e.kind === 'json' && path.resolve(e.file) === path.resolve(settingsFile(home)))
+      .map((e) => ({ pointer: e.pointer, mode: e.mode, added: e.added })),
   });
   const errors = validateProfile(profile);
   if (errors.length) throw new Error(`export produced an invalid profile: ${errors[0]}`);

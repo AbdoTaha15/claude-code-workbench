@@ -28,7 +28,7 @@ export function readState(home) {
 
   const known = readJsonOrNull(path.join(claude, 'plugins', 'known_marketplaces.json'));
   const marketplaces = isObj(known)
-    ? Object.entries(known).map(([name, v]) => ({ name, key: marketplaceKey(isObj(v) ? v.source : null) }))
+    ? Object.entries(known).map(([name, v]) => ({ name, key: marketplaceKey(isObj(v) ? v.source : null), source: isObj(v) && isObj(v.source) ? v.source : null }))
     : [];
 
   const installed = readJsonOrNull(path.join(claude, 'plugins', 'installed_plugins.json'));
