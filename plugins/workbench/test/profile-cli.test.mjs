@@ -122,11 +122,11 @@ test('usage errors exit 2', () => {
   assert.equal(run(['plan', '--node-default', 'abc']).status, 2);
 });
 
-test('export is recognised but not implemented yet (exit 2)', () => {
+test('export without --out is a usage error (exit 2)', () => {
   const { run } = setup();
   const r = run(['export']);
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /not implemented yet/);
+  assert.match(r.stderr, /--out/);
 });
 
 test('--node-manager-found and --node-default drive the node item', () => {

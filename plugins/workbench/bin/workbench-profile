@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 // workbench-profile <plan|apply|undo|export> [--profile <path>] [--yes] [--dry-run] [--json]
-//                   [--node-manager-found fnm|nvm|none] [--node-default <major>] [--out <file>]
+//                   [--node-manager-found fnm|nvm|none] [--node-default <major>] [--out <file>] [--force]
 // Exit codes: 0 done or nothing to do; 1 some items failed; 2 usage or profile error; 3 confirmation needed, no terminal.
+import fs from 'node:fs';
 import os from 'node:os';
+import { validateProfile } from '../lib/profile/schema.mjs';
 import { fileURLToPath } from 'node:url';
 import { ProfileError, currentOs, loadProfile, mergeForOs } from '../lib/profile/schema.mjs';
+import { exportProfile } from '../lib/profile/export.mjs';
+import { loadLedger } from '../lib/ledger.mjs';
 import { readState } from '../lib/profile/state.mjs';
 import { planProfile } from '../lib/profile/plan.mjs';
 import { applyPlan } from '../lib/profile/apply.mjs';
@@ -13,13 +17,13 @@ import { NOT_UNDONE, countUndo, formatUndoPlan, formatUndoReport, planUndo, runU
 import { countChanges, formatPlan, formatReport, redactPlan, redactResult } from '../lib/profile/format.mjs';
 
 const usage =
-  'usage: workbench-profile <plan|apply|undo|export> [--profile <path>] [--yes] [--dry-run] [--json] [--node-manager-found fnm|nvm|none] [--node-default <major>] [--out <file>]';
+  'usage: workbench-profile <plan|apply|undo|export> [--profile <path>] [--yes] [--dry-run] [--json] [--node-manager-found fnm|nvm|none] [--node-default <major>] [--out <file>] [--force]';
 const DEFAULT_PROFILE = fileURLToPath(new URL('../profiles/default.json', import.meta.url));
 
 class UsageError extends Error {}
 
 const VALUE_FLAGS = ['--profile', '--node-manager-found', '--node-default', '--out'];
-const BOOL_FLAGS = ['--yes', '--dry-run', '--json'];
+const BOOL_FLAGS = ['--yes', '--dry-run', '--json', '--force'];
 
 function parseArgs(argv) {
   const opts = { command: undefined, flags: {} };
@@ -124,12 +128,26 @@ async function undo({ flags, home }) {
   return result.failed.length || result.skipped.length ? 1 : 0;
 }
 
-const notImplemented = (name) => () => {
-  throw new UsageError(`${name} is not implemented yet`);
-};
+async function exportCmd({ flags, home }) {
+  const file = flags['--out'];
+  if (file === undefined) throw new UsageError('export needs --out <file>');
+  if (fs.existsSync(file) && !flags['--force']) throw new UsageError(`${file} exists; pass --force to replace it`);
+  const ledger = await loadLedger(home);
+  const { profile, dropped, notes } = exportProfile(readState(home), {
+    home,
+    ledgerSteps: ledger.entries.map((e) => e.step).filter(Boolean),
+    ledgerPointers: ledger.entries.filter((e) => e.kind === 'json').map((e) => e.pointer),
+  });
+  const errors = validateProfile(profile);
+  if (errors.length) throw new Error(`export produced an invalid profile: ${errors[0]}`);
+  fs.writeFileSync(file, `${JSON.stringify(profile, null, 2)}\n`);
+  out(`Wrote ${file}`);
+  if (dropped.length) out(`Dropped (machine-specific):\n${dropped.map((d) => `  ${d}`).join('\n')}`);
+  for (const n of notes) out(`Note: ${n}`);
+  return 0;
+}
 
-// Task 8 replaces the export placeholder.
-const COMMANDS = { plan, apply, undo, export: notImplemented('export') };
+const COMMANDS = { plan, apply, undo, export: exportCmd };
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
