@@ -86,6 +86,50 @@ Do these on Windows itself (not WSL), with Node.js 20+ on PATH, in a PowerShell 
 - [ ] Status line: after `/workbench:setup` step `statusline`, the `statusLine` command `~/.claude/workbench/statusline.sh` prints the fallback line (needs Git Bash; set `CLAUDE_CODE_GIT_BASH_PATH` if Claude Code does not find it). `hq-root` holds a Windows path (`C:\...`) written by `write-root.mjs`: record whether `~` expands in the command and whether the shim's `[ -f "$root/scripts/statusline.mjs" ]` test accepts that path, or the line stays empty (*unverified*).
 - [ ] `/workbench-memory:handoff` writes a note through `workbench-handoff`, and the next `startup` session injects it; the `<slug>` folder name is valid on Windows (`projectSlug` replaces `\`, `/` and `:`, so `C:\repo` becomes `C--repo`), and the reader finds the note the writer wrote (*unverified*).
 
+## Machine bootstrap
+
+These check the one-command starter from the README ("Set up a new machine"). Run each section on a clean machine or a throwaway account, with a terminal and a real sign-in. The scripts were only tested in a sandbox with fake tools, so every line here is *unverified* until you run it. Use a small test profile for the "with a profile" lines: one marketplace, one plugin, one MCP server with a `${NAME}` secret, one skill folder and one `settings` key, held in a git repo or a folder.
+
+### Fresh WSL distro
+
+Use a new Ubuntu distro (`wsl --install -d Ubuntu`, or `wsl --import` of a clean one) with nothing installed except `curl` and `git`.
+
+- [ ] No profile, first the dry run: `curl -fsSL .../bootstrap/bootstrap.sh | bash -s -- --dry-run`. It prints one `==>` line per step and the plan for the default profile, changes nothing, and leaves no folder in `/tmp` behind.
+- [ ] No profile: the same command without `--dry-run`. Claude Code is installed, fnm is installed and its line is in `~/.bashrc` (or `~/.zshrc`), Node 20 or later is the fnm default, sign-in runs in the terminal, and the default profile applies. `/plugin` shows `workbench-suite` enabled in a new shell.
+- [ ] Without `unzip` the script stops before installing anything and says so.
+- [ ] With a profile: `--profile <git-url>` (HTTPS), then `--profile <folder>` and `--profile <file.json>`. The plan lists every section; an unset `${NAME}` makes that MCP server `skip` with the variable's name; after you set it, the server is added; no secret value shows in the output or in either ledger.
+- [ ] With a profile that replaces one of your own settings values: the plan shows the old and new value, marked "replaces your value".
+- [ ] Piped with no terminal and no `--yes` (for example inside `ssh host '...'` with no `-t`): exit code 3 and nothing changed. With `--yes` it runs.
+- [ ] `--node-manager nvm` on a distro with no manager installs nvm instead; with nvm already there and no fnm, nvm is used and the script warns that hooks only see Node in shells where nvm has loaded.
+- [ ] Second run: the same command again. The plan has no changes, only update checks, and the exit code is 0.
+- [ ] Undo: run `workbench-profile undo --dry-run`, then `workbench-profile undo` (see the workbench README, "Undo a profile"). The plugins, marketplaces, MCP servers, skill folders and settings keys the run added are gone, and your own values are back. Claude Code, Node, the fnm line and version updates stay, and the report says so. A second `undo` says there is nothing to undo.
+
+### Native Windows bootstrap
+
+Use a clean Windows 11 user account or VM, once with Windows PowerShell 5.1 and once with PowerShell 7. Do not use WSL.
+
+- [ ] The first real `-DryRun` on a real machine: the one-line command with `-DryRun`. It prints the steps and the plan, changes nothing (no PATH change, no profile file, no folder left in `%TEMP%`). On a machine with no `winget`, record what it says.
+- [ ] No profile: the command without `-DryRun`. Git for Windows is installed when missing, Claude Code is installed, fnm is installed, Node 20 or later is the default, and sign-in runs. A new terminal finds `claude` and `node`, and `/plugin` shows `workbench-suite`.
+- [ ] The fnm line is in the PowerShell profile (`profile.ps1` for 5.1 and for 7). With an execution policy that blocks profiles (`Restricted`), the script leaves the file alone and prints the line to add by hand. Running the command twice adds the line once.
+- [ ] The user PATH keeps its `%VAR%` entries unexpanded: compare `(Get-ItemProperty HKCU:\Environment).Path` unexpanded (`[Environment]::GetEnvironmentVariable('Path','User')` expands; use `reg query HKCU\Environment /v Path`) before and after. The type stays `REG_EXPAND_SZ` and only the fnm entry was appended. The machine PATH is untouched.
+- [ ] With nvm-windows already installed and no fnm: nvm is used. `nvm use` may need an elevated window; record whether it does, and what the script says if it fails.
+- [ ] With a profile: `-Profile <git-url>`, then `-Profile <folder>` and `-Profile <file.json>`. Same checks as on WSL, including the unset secret and the replaced settings value. Paths in the profile's `os.windows` section apply, the Linux ones do not.
+- [ ] Run as a script block (the README command) from a window that is then still open: the exit code is in `$LASTEXITCODE` and the window does not close on a failure. Run it from `cmd` with `powershell -Command "...; exit $LASTEXITCODE"`: the exit code reaches `cmd`.
+- [ ] Second run: no changes, only update checks, exit code 0, and the fnm line and PATH entry are not duplicated.
+- [ ] Undo: `node "$env:USERPROFILE\.claude\workbench\bootstrap\workbench\plugins\workbench\bin\workbench-profile" undo`. Same result as on WSL. The fnm line, the PATH entry, Node and Git for Windows stay.
+
+### macOS
+
+Use a Mac with no Homebrew, then one with Homebrew. Default shell is zsh.
+
+- [ ] Before the release, run `shellcheck bootstrap/bootstrap.sh` (it must be clean), and run the script under the system bash 3.2 (`/bin/bash --version` shows 3.2): `/bin/bash bootstrap/bootstrap.sh --dry-run` must not fail on a bash 4 feature.
+- [ ] No profile, first the dry run, then the real run. With no `git`, the script starts `xcode-select --install`, says so and stops; run it again after the installer finishes.
+- [ ] fnm without Homebrew: fnm's install script runs (it needs `unzip`, which macOS has), fnm's line is added to `~/.zshrc`, and Node 20 or later is the default. With Homebrew, `brew install fnm` is used instead.
+- [ ] With a profile: `--profile <git-url>`, `<folder>`, `<file.json>`; the unset-secret and replaced-value checks as on WSL. The `os.macos` section applies.
+- [ ] Desktop app: with Claude Code started from the Dock, hooks still find `node` (fnm's line is in `~/.zshrc`, which covers terminals; record whether Desktop sees it).
+- [ ] Second run: no changes, only update checks, exit code 0.
+- [ ] Undo: `workbench-profile undo --dry-run`, then `undo`, with the same result as on WSL.
+
 ## Languages and misc
 
 - [ ] `/workbench:setup` in a Python or TypeScript repo (5+ source files): the `lsp` plan suggests `claude plugin install <x>-lsp@claude-plugins-official`; run it and check `/plugin` shows the LSP plugin enabled. In a Dart repo nothing is suggested.

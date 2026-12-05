@@ -34,6 +34,19 @@ Plugins and mods load on native Windows in `claude` in a terminal, the Desktop a
 - **The `bin/` scripts need the Bash tool.** `workbench-docs`, `workbench-setup`, `workbench-doctor`, `workbench-undo` and `workbench-handoff` start with a `#!/usr/bin/env node` shebang and have no file extension. Git Bash honours the shebang, so they run from Claude Code's Bash tool. They do not run from its PowerShell tool, which is what Claude Code uses when Git for Windows is not installed. Without Git Bash, `/workbench:setup`, `/workbench:doctor`, `/workbench:undo`, `/workbench:delegate`'s doc fetching and `/workbench-memory:handoff` do not work; the guidance hook, the handoff reader and the mods still do. When both tools are available, Claude has to choose Bash for these commands.
 - **Not tested on Windows yet.** The automated tests run on Linux, and the checks above come from reading the code and the Claude Code docs. Paths the scripts build with `os.homedir()` and `path.join` should resolve on Windows; the [live-session checklist](e2e-checklist.md#native-windows) has the check to run.
 
+## Machine bootstrap by system
+
+The one-command starter for a new machine ([README](../README.md#set-up-a-new-machine)). It is separate from the plugins: it runs in a terminal, before any session.
+
+| System | Starter | Needs | Tested |
+|---|---|---|---|
+| Linux | `bootstrap/bootstrap.sh` | `curl` and `git`; `unzip` too when it has to install fnm | Not tested on a real machine yet. Only run in a sandbox with fake tools. |
+| WSL | `bootstrap/bootstrap.sh`, run inside the distro | The same as Linux. A Desktop WSL session still does not load plugins (see Notes). | Not tested on a real machine yet. Only run in a sandbox with fake tools. |
+| macOS | `bootstrap/bootstrap.sh` | `git` (it starts `xcode-select --install` if missing); Homebrew is optional for fnm | Not tested on a real machine yet. Only run in a sandbox with fake tools; not yet run under the system bash 3.2 or `shellcheck`. |
+| Windows | `bootstrap/bootstrap.ps1` in PowerShell 5.1 or 7 | `winget` to install Git for Windows when it is missing; fnm through `winget`, or nvm-windows if already installed | Not tested on a real machine yet. Only run in a sandbox with fake tools; the first real `-DryRun` is still to do. See the [checklist](e2e-checklist.md#native-windows-bootstrap). |
+
+On Windows the script adds fnm's line to the PowerShell `profile.ps1` unless the execution policy blocks profiles, and appends to the user PATH only. With nvm-windows, `nvm use` may need an elevated window.
+
 ## Notes
 
 - **Where plugins don't load.** The Desktop app's WSL sessions do not load plugins at all ([Desktop in WSL](https://code.claude.com/docs/en/desktop-wsl.md)). In a Desktop SSH session, a plugin installed only on your computer does not run, because Desktop does not copy its hooks to the remote machine ([Where mods run](https://code.claude.com/docs/en/plugins/mods/overview.md#where-mods-run)). Nothing is worked around. Plugins do load on native Windows; see below.
