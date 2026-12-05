@@ -3,7 +3,7 @@
 // An item failure never throws; a corrupt ledger throws (LedgerError) before anything runs.
 // Secret-bearing `mcp add-json` JSON never reaches a ledger or the returned report.
 import { spawnSync } from 'node:child_process';
-import { runClaude } from './claude.mjs';
+import { MAX_BUFFER, findCmdShim, quoteForCmd, runClaude } from './claude.mjs';
 import { loadProfileLedger, recordCommand, recordStep } from './profile-ledger.mjs';
 import { recordAndWriteFile, recordAndWriteJson, undoAll } from '../ledger.mjs';
 import { marketplaceKey, readState } from './state.mjs';
@@ -33,7 +33,22 @@ function scrub(msg, args) {
     .reduce((m, s) => m.split(s).join(REDACTED), msg);
 }
 
-export const defaultRunNode = (command) => spawnSync(command[0], command.slice(1), { encoding: 'utf8', shell: false });
+/**
+ * How to spawn `command` without a shell. On Windows a program found on PATH only as a .cmd/.bat shim (npm, for
+ * example) runs through `cmd.exe /d /s /c` with claude.mjs's quoting, which refuses %, " and newlines.
+ */
+export function nodeSpawn(command, { platform = process.platform, env = process.env } = {}) {
+  const [bin, ...args] = command;
+  const opts = { encoding: 'utf8', shell: false, maxBuffer: MAX_BUFFER };
+  const found = platform === 'win32' ? findCmdShim(bin, env, ['.com', '.exe', '.bat', '.cmd']) : null;
+  if (!found || !/\.(cmd|bat)$/i.test(found)) return { file: bin, args, opts };
+  return { file: 'cmd.exe', args: ['/d', '/s', '/c', `"${quoteForCmd([found, ...args])}"`], opts: { ...opts, windowsVerbatimArguments: true } };
+}
+
+export function defaultRunNode(command) {
+  const { file, args, opts } = nodeSpawn(command);
+  return spawnSync(file, args, opts);
+}
 
 /** The name `claude plugin marketplace list --json` gives the marketplace added from `url`, or null. */
 function marketplaceName(ctx, url) {
@@ -109,6 +124,24 @@ async function runStep(name, ctx, rec, notes, actual) {
   return p.notes ?? [];
 }
 
+/** The user-scope config an MCP `update` item is about to replace, or undefined. */
+function serverBeforeUpdate(it, home) {
+  if (it.section !== 'mcpServers' || it.action !== 'update') return undefined;
+  const servers = readState(home).mcpServers;
+  const name = it.id.slice('mcpServers:'.length);
+  return Object.hasOwn(servers, name) ? { name, config: servers[name] } : undefined;
+}
+
+/** Best effort: add the old config back after the update removed it and then failed. Never recorded. */
+function restoreServer(ctx, { name, config }) {
+  const args = ['mcp', 'add-json', name, JSON.stringify(config), '-s', 'user'];
+  let ok = false;
+  try {
+    ok = ctx.claude(args).ok;
+  } catch {}
+  return { ok, args };
+}
+
 /**
  * Apply `{ items, updateChecks }` to `home`. Returns `{ applied, skipped, failed: [{ item, error }], checks }`.
  * `env` and `bin` go to runClaude (WORKBENCH_CLAUDE_BIN in `env` picks the binary); `steps` and `pathEnv` are for
@@ -139,12 +172,24 @@ export async function applyPlan({ items, updateChecks = [] }, { home, runNode = 
     const rec = { id: it.id, section: it.section };
     let error = null;
     let stepNotes = [];
+    let restored;
+    const oldServer = serverBeforeUpdate(it, home);
+    const ran = [];
     try {
       // a workbench item's other ops are a preview from planning time: only the step op runs
       if (stepOp) stepNotes = await runStep(stepOp.step, ctx, rec, notes, actual);
-      else for (const op of it.ops) await runOp(op, ctx, rec, notes);
+      else
+        for (const op of it.ops) {
+          await runOp(op, ctx, rec, notes);
+          ran.push(op);
+        }
     } catch (e) {
       error = firstLine(e?.message) ?? 'failed';
+    }
+    if (error !== null && oldServer && ran.some((op) => op.kind === 'claude' && op.args[0] === 'mcp' && op.args[1] === 'remove')) {
+      const r = restoreServer(ctx, oldServer);
+      restored = r.ok;
+      error = scrub(error, r.args);
     }
     if (stepOp && error === null && actual.length === 0) {
       // e.g. statusline when workbench-hq did not install: say why instead of reporting it applied
@@ -155,7 +200,7 @@ export async function applyPlan({ items, updateChecks = [] }, { home, runNode = 
     if (error === null) out.applied.push(done);
     else {
       failedIds.add(it.id);
-      out.failed.push({ item: done, error });
+      out.failed.push({ item: done, error, ...(restored === undefined ? {} : { restored }) });
     }
   }
 

@@ -17,13 +17,21 @@ export function quoteForCmd(args) {
     .join(' ');
 }
 
-function findCmdShim(bin, env) {
+export const MAX_BUFFER = 16 * 1024 * 1024;
+
+/**
+ * Windows: the first `<bin><ext>` found on PATH, trying `exts` in order in each folder (default: `.cmd` only).
+ * A bin already ending in .cmd/.bat is returned as is; any other extension gives null.
+ */
+export function findCmdShim(bin, env, exts = ['.cmd']) {
   if (/\.(cmd|bat)$/i.test(bin)) return bin;
   if (path.extname(bin)) return null;
   const dirs = bin.includes('\\') || bin.includes('/') ? [''] : (env.PATH ?? env.Path ?? '').split(path.delimiter);
   for (const d of dirs) {
-    const p = path.join(d, `${bin}.cmd`);
-    if (fs.existsSync(p)) return p;
+    for (const ext of exts) {
+      const p = path.join(d, `${bin}${ext}`);
+      if (fs.existsSync(p)) return p;
+    }
   }
   return null;
 }
@@ -36,7 +44,7 @@ export function runClaude(args, { bin, env } = {}) {
   bin ||= runEnv.WORKBENCH_CLAUDE_BIN || 'claude';
   let file = bin;
   let argv = args;
-  const opts = { shell: false, env: runEnv, encoding: 'utf8' };
+  const opts = { shell: false, env: runEnv, encoding: 'utf8', maxBuffer: MAX_BUFFER };
   const shim = process.platform === 'win32' ? findCmdShim(bin, runEnv) : null;
   if (shim) {
     file = 'cmd.exe';

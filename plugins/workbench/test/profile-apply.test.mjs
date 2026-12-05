@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyPlan } from '../lib/profile/apply.mjs';
+import { applyPlan, nodeSpawn } from '../lib/profile/apply.mjs';
 import { planProfile } from '../lib/profile/plan.mjs';
 import { readState } from '../lib/profile/state.mjs';
 import { loadProfileLedger } from '../lib/profile/profile-ledger.mjs';
@@ -237,4 +237,62 @@ test('a corrupt ledger throws before anything runs', async () => {
   put(setupLedger(h2.home), { version: 2 });
   await assert.rejects(applyPlan(planProfile(h2.profile, readState(h2.home), h2.ctx), { home: h2.home, env: h2.env(), runNode: okNode }), LedgerError);
   assert.deepEqual([...readLog(log), ...readLog(h2.log)], []);
+});
+
+test('a failed MCP update re-adds the old server config; no secret anywhere', async () => {
+  const { home, profile, ctx, log, env } = setup();
+  const old = { command: 'old', env: { K: '0ldsecret' } };
+  put(path.join(home, '.claude.json'), { mcpServers: { s: old } });
+  const plan = planProfile({ version: 1, mcpServers: profile.mcpServers }, readState(home), ctx);
+  const item = plan.items[0];
+  assert.equal(item.action, 'update');
+  const newAdd = item.ops[1].args;
+  const oldAdd = ['mcp', 'add-json', 's', JSON.stringify(old), '-s', 'user'];
+
+  const r = await applyPlan(plan, { home, env: env({ FAKE_CLAUDE_FAIL: JSON.stringify({ [newAdd.join(' ')]: 1 }) }), runNode: okNode });
+  assert.deepEqual(readLog(log), [['mcp', 'remove', 's', '-s', 'user'], newAdd, oldAdd, ['update']]);
+  assert.equal(r.failed.length, 1);
+  assert.equal(r.failed[0].restored, true);
+  assert.equal(r.failed[0].error, 'fake claude: failing');
+  const text = [JSON.stringify(r), fs.existsSync(profileLedger(home)) ? fs.readFileSync(profileLedger(home), 'utf8') : ''].join('');
+  for (const secret of ['s3cret', '0ldsecret']) assert.ok(!text.includes(secret), secret);
+  assert.deepEqual((await loadProfileLedger(home)).entries, []);
+
+  // the restore itself fails: reported, still no secret
+  const h2 = setup();
+  put(path.join(h2.home, '.claude.json'), { mcpServers: { s: old } });
+  const plan2 = planProfile({ version: 1, mcpServers: profile.mcpServers }, readState(h2.home), h2.ctx);
+  const fail = { [plan2.items[0].ops[1].args.join(' ')]: 1, [oldAdd.join(' ')]: 1 };
+  const r2 = await applyPlan(plan2, { home: h2.home, env: h2.env({ FAKE_CLAUDE_FAIL: JSON.stringify(fail) }), runNode: okNode });
+  assert.equal(r2.failed[0].restored, false);
+  assert.ok(!JSON.stringify(r2).includes('0ldsecret'));
+
+  // the remove itself fails: nothing was removed, so nothing is re-added
+  const h3 = setup();
+  put(path.join(h3.home, '.claude.json'), { mcpServers: { s: old } });
+  const plan3 = planProfile({ version: 1, mcpServers: profile.mcpServers }, readState(h3.home), h3.ctx);
+  const r3 = await applyPlan(plan3, { home: h3.home, env: h3.env({ FAKE_CLAUDE_FAIL: JSON.stringify({ 'mcp remove s -s user': 1 }) }), runNode: okNode });
+  assert.equal(r3.failed[0].restored, undefined);
+  assert.deepEqual(readLog(h3.log), [['mcp', 'remove', 's', '-s', 'user'], ['update']]);
+});
+
+test('runNode on Windows runs a .cmd shim through cmd.exe, safely quoted; a real .exe or another OS runs directly', () => {
+  const dir = tmp('wbapply-path-');
+  put(path.join(dir, 'npm.cmd'), '@echo off\n');
+  put(path.join(dir, 'uv.bat'), '@echo off\n');
+  const env = { PATH: dir };
+  const shim = nodeSpawn(['npm', 'i', '-g', 'a b'], { platform: 'win32', env });
+  assert.equal(shim.file, 'cmd.exe');
+  assert.deepEqual(shim.args, ['/d', '/s', '/c', `"${path.join(dir, 'npm.cmd')} i -g "a b""`]);
+  assert.equal(shim.opts.windowsVerbatimArguments, true);
+  assert.equal(shim.opts.shell, false);
+  assert.equal(shim.opts.maxBuffer, 16 * 1024 * 1024);
+  assert.equal(nodeSpawn(['uv', 'tool', 'install', 'x'], { platform: 'win32', env }).file, 'cmd.exe');
+  assert.throws(() => nodeSpawn(['npm', 'i', '%PATH%'], { platform: 'win32', env }), /refused/);
+
+  put(path.join(dir, 'npm.exe'), '');
+  assert.deepEqual(nodeSpawn(['npm', 'i'], { platform: 'win32', env }).file, 'npm');
+  const plain = nodeSpawn(['uv', 'tool'], { platform: 'linux', env });
+  assert.deepEqual([plain.file, plain.args, plain.opts.windowsVerbatimArguments, plain.opts.maxBuffer], ['uv', ['tool'], undefined, 16 * 1024 * 1024]);
+  assert.equal(nodeSpawn(['fnm', 'install'], { platform: 'win32', env }).file, 'fnm');
 });
