@@ -55,7 +55,13 @@ export function claudeSpawn(args, { bin, env, input, platform } = {}) {
     throw new Error('refused: not a claude subcommand');
   }
   const runEnv = env ?? process.env;
-  const p = spawnPlan(bin || runEnv.WORKBENCH_CLAUDE_BIN || 'claude', args, { platform, env: runEnv, input });
+  const chosen = bin || runEnv.WORKBENCH_CLAUDE_BIN;
+  // Safety net for tests: node's test runner sets NODE_TEST_CONTEXT in each test file's process (and spawned children
+  // inherit it). There, the real `claude` would change this machine (`claude update`), so a test must pass the fake.
+  if (!chosen && (process.env.NODE_TEST_CONTEXT || runEnv.NODE_TEST_CONTEXT)) {
+    throw new Error('refusing to run the real claude under node --test; pass the fake (bin or WORKBENCH_CLAUDE_BIN)');
+  }
+  const p = spawnPlan(chosen || 'claude', args, { platform, env: runEnv, input });
   return { ...p, opts: { ...p.opts, env: runEnv } };
 }
 

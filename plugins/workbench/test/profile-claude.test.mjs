@@ -93,6 +93,22 @@ test('Windows lookup goes in PATH order over .com, .exe, .bat, .cmd; only a .cmd
   assert.throws(() => claudeSpawn(['mcp', 'remove', '50%'], { bin: 'claude', env: env(pb), platform: 'win32' }), /refused: argument cannot be passed safely/);
 });
 
+test('under node --test the real claude is refused: no bin and no WORKBENCH_CLAUDE_BIN throws before spawning', async () => {
+  // node's test runner sets NODE_TEST_CONTEXT in each test file's process, and spawned children inherit it
+  assert.ok(process.env.NODE_TEST_CONTEXT, 'run this file with node --test');
+  const env = { ...process.env };
+  delete env.WORKBENCH_CLAUDE_BIN;
+  assert.throws(() => runClaude(['update'], { env }), /refusing to run the real claude under node --test; pass the fake/);
+  assert.throws(() => claudeSpawn(['--version'], { env }), /refusing to run the real claude/);
+  // the same for applyPlan's update checks and every other claude op: the item or check fails, nothing runs
+  const { applyPlan } = await import('../lib/profile/apply.mjs');
+  const r = await applyPlan({ items: [], updateChecks: [{ args: ['update'] }] }, { home: tmp(), env });
+  assert.deepEqual(r.checks.map((c) => [c.ok, /refusing to run the real claude/.test(c.error)]), [[false, true]]);
+  // a fake, by either route, still runs
+  assert.equal(runClaude(['plugin', 'list'], { bin: FAKE, env }).ok, true);
+  assert.equal(runClaude(['plugin', 'list'], { env: { ...env, WORKBENCH_CLAUDE_BIN: FAKE } }).ok, true);
+});
+
 test('quoteForCmd quotes spaces and cmd metacharacters', () => {
   assert.equal(quoteForCmd(['plugin', 'list']), 'plugin list');
   assert.equal(quoteForCmd(['mcp', 'add-json', 'n', '{a: b c}']), 'mcp add-json n "{a: b c}"');
