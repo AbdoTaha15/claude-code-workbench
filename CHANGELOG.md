@@ -6,6 +6,22 @@ Each plugin is versioned on its own and tagged `<plugin>--v<semver>`. All five s
 
 - `workbench-hq`: the band, pane and agent rows are redrawn to match the approved mockups: aligned table columns, theme colours (running blue, done green, waiting amber, the active task in the accent colour), section headers and rules, two-colour bars and sparklines, one selected agent whose actions alone show (`j`/`k`, `o`, `s` in the terminal), and a separate Desktop and VS Code tree with a phase stepper, expandable agent cards, usage tiles and Svg bars. A development-only `demo_data` option (off by default) fills them with sample state.
 
+## 0.3.0 (`workbench`)
+
+### Machine bootstrap
+
+- New one-command starter for a new machine: `bootstrap/bootstrap.sh` (Linux, WSL, macOS) and `bootstrap/bootstrap.ps1` (native Windows). It installs or updates Claude Code, sets up Node 20 or later through fnm (default) or nvm, signs in, fetches this repository over HTTPS and applies a profile. Flags: `--profile`, `--node-manager`, `--yes`, `--dry-run`, `--console`, `--ref` (`-Profile`, `-NodeManager`, `-Yes`, `-DryRun`, `-Console`, `-Ref` on Windows). Exit codes 0 done, 1 a step failed, 2 usage error, 3 a terminal is needed.
+- On Windows the script adds fnm's line to the PowerShell `profile.ps1` unless the execution policy blocks profiles, and appends to the user PATH only, keeping `%VAR%` entries unexpanded.
+- New `workbench-profile` command (`plan`, `apply`, `undo`, `export`) and a profile format: marketplaces, plugins, MCP servers, connectors (a reminder only: the plan lists each as `skip`, and you add it in claude.ai Settings → Connectors and sign in with `/mcp`), skills, settings, workbench steps and per-OS sections. Secrets are written as `${NAME}` and never printed or recorded; an MCP server is stored with the placeholder, so the variable must be set wherever Claude Code starts. Every run plans first, lists each replaced value, and a second run plans no changes. CLI changes are recorded in `~/.claude/workbench/profile-ledger.json`, so `workbench-profile undo` can reverse them together with the recorded file and settings changes.
+- New default profile, `plugins/workbench/profiles/default.json`: the workbench and official marketplaces, `workbench-suite@workbench`, and the steps `karpathy`, `statusline` and `deny-rules`.
+- New skill `/workbench:profile`: `export` writes this machine's setup as a profile, `diff` shows what a profile would change. It never applies a profile.
+- `/workbench:setup` ledger entries may carry an optional `origin` (`"profile"` when a profile's workbench step wrote them); `workbench-profile undo` reverts only those and its own entries, `/workbench:undo` reverts everything as before.
+- New docs: "Set up a new machine" in the README, a Profiles section in the workbench README, bootstrap rows in `docs/compatibility.md` and bootstrap checks in `docs/e2e-checklist.md`.
+
+### Known gaps
+
+- The scripts have only been tested in a sandbox with fake tools. They are not yet verified on a real Linux, WSL, macOS or Windows machine; the [checklist](docs/e2e-checklist.md) lists what to run.
+
 ## 0.2.0 (`workbench`, `workbench-suite`)
 
 ### Karpathy skills move to a setup step

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { workbenchDir, recordAndWriteJson, recordAndWriteFile, undoAll } from '../lib/ledger.mjs';
+import { workbenchDir, recordAndWriteJson, recordAndWriteFile, undoAll, loadLedger, LedgerError } from '../lib/ledger.mjs';
 
 const BIN = fileURLToPath(new URL('../bin/workbench-undo', import.meta.url));
 const home = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wbledger-'));
@@ -400,4 +400,92 @@ test('undo removes hq-root when it clears the workbench folder, even when it kee
   assert.equal(fs.readFileSync(path.join(dir, 'statusline.sh'), 'utf8'), 'old shim\n');
   assert.equal(fs.existsSync(path.join(dir, 'hq-root')), false);
   assert.equal(fs.existsSync(path.join(dir, 'ledger.json')), false);
+});
+
+test('undoAll with "only" reverts just the matching entries and keeps the rest in the ledger', async () => {
+  const h = home();
+  const f = seed(h, original());
+  await recordAndWriteJson(h, { step: 'profile:settings', file: f, pointer: '/model', value: 'y', mode: 'set' });
+  await recordAndWriteJson(h, { step: 'statusline', file: f, pointer: '/statusLine', value: { type: 'command', command: 'wb' }, mode: 'set' });
+  const only = (e) => e.step === 'profile:settings';
+  const dry = await undoAll(h, { apply: false, only });
+  assert.deepEqual(dry.plan.map((e) => e.step), ['profile:settings']);
+  const r = await undoAll(h, { apply: true, only });
+  assert.deepEqual(r.reverted.map((e) => e.step), ['profile:settings']);
+  assert.equal(readJson(f).model, 'x');
+  assert.deepEqual(readJson(f).statusLine, { type: 'command', command: 'wb' });
+  const left = readJson(path.join(workbenchDir(h), 'ledger.json')).entries;
+  assert.deepEqual(left.map((e) => e.step), ['statusline']);
+});
+
+test('plain undo keeps profile-ledger.json and the folder, removing only setup files', async () => {
+  const h = home();
+  const f = seed(h, original());
+  await recordAndWriteJson(h, { step: 's', file: f, pointer: '/model', value: 'y', mode: 'set' });
+  fs.writeFileSync(path.join(workbenchDir(h), 'hq-root'), '/x\n');
+  fs.writeFileSync(path.join(workbenchDir(h), 'profile-ledger.json'), '{"version":1,"entries":[]}\n');
+  const r = await undoAll(h, { apply: true });
+  assert.equal(r.skipped.length, 0);
+  assert.equal(readJson(f).model, 'x');
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'ledger.json')), false);
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'hq-root')), false);
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'profile-ledger.json')), true);
+});
+
+test('undoAll with "only" that removes the last entry deletes ledger.json and keeps the folder', async () => {
+  const h = home();
+  const f = seed(h, original());
+  await recordAndWriteJson(h, { step: 'profile:settings', file: f, pointer: '/model', value: 'y', mode: 'set' });
+  fs.writeFileSync(path.join(workbenchDir(h), 'hq-root'), '/x\n');
+  const r = await undoAll(h, { apply: true, only: (e) => e.step === 'profile:settings' });
+  assert.equal(r.reverted.length, 1);
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'ledger.json')), false);
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'hq-root')), true);
+});
+
+test('undoAll with "only" leaves the folder alone when other entries remain', async () => {
+  const h = home();
+  const f = seed(h, original());
+  await recordAndWriteJson(h, { step: 'a', file: f, pointer: '/model', value: 'y', mode: 'set' });
+  await recordAndWriteJson(h, { step: 'b', file: f, pointer: '/env/A', value: '2', mode: 'set' });
+  await undoAll(h, { apply: true, only: (e) => e.step === 'a' });
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'ledger.json')), true);
+});
+
+test('an optional origin is stored on the entry; entries without it look as before; a non-string origin is corrupt', async () => {
+  const h = home();
+  const f = seed(h, original());
+  assert.equal(await recordAndWriteJson(h, { step: 'deny-rules', file: f, pointer: '/permissions/deny', value: RULES, mode: 'append-unique', origin: 'profile' }), true);
+  assert.equal(await recordAndWriteJson(h, { step: 'deny-rules', file: f, pointer: '/permissions/deny', value: RULES, mode: 'append-unique', origin: 'profile' }), false);
+  const sh = path.join(workbenchDir(h), 'statusline.sh');
+  assert.equal(await recordAndWriteFile(h, { step: 'statusline', file: sh, content: 'x\n', origin: 'profile' }), true);
+  await recordAndWriteJson(h, { step: 's', file: f, pointer: '/model', value: 'y', mode: 'set' });
+  const entries = (await loadLedger(h)).entries;
+  assert.deepEqual(entries.map((e) => e.origin), ['profile', 'profile', undefined]);
+  assert.equal('origin' in entries[2], false);
+  const raw = readJson(path.join(workbenchDir(h), 'ledger.json'));
+  raw.entries[0].origin = 3;
+  fs.writeFileSync(path.join(workbenchDir(h), 'ledger.json'), JSON.stringify(raw));
+  await assert.rejects(loadLedger(h), LedgerError);
+});
+
+test('plain workbench-undo (no filter) reverts entries that carry an origin, like any other', async () => {
+  const h = home();
+  const f = seed(h, original());
+  await recordAndWriteJson(h, { step: 'deny-rules', file: f, pointer: '/permissions/deny', value: RULES, mode: 'append-unique', origin: 'profile' });
+  await recordAndWriteJson(h, { step: 'statusline', file: f, pointer: '/statusLine', value: { type: 'command', command: 'wb' }, mode: 'set' });
+  const sh = path.join(workbenchDir(h), 'statusline.sh');
+  await recordAndWriteFile(h, { step: 'statusline', file: sh, content: 'x\n', executable: true, origin: 'profile' });
+  const dry = spawnSync(process.execPath, [BIN], { encoding: 'utf8', env: { ...process.env, WORKBENCH_HOME: h } });
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.equal(JSON.parse(dry.stdout).plan.length, 3);
+  const r = spawnSync(process.execPath, [BIN, '--apply'], { encoding: 'utf8', env: { ...process.env, WORKBENCH_HOME: h } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.reverted.length, 3);
+  assert.deepEqual(out.skipped, []);
+  assert.deepEqual(readJson(f), original());
+  assert.equal(fs.existsSync(sh), false);
+  assert.equal(fs.existsSync(path.join(workbenchDir(h), 'ledger.json')), false);
 });

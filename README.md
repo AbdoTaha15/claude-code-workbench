@@ -31,6 +31,42 @@ The same thing from a shell: `claude plugin marketplace add AbdoTaha15/claude-co
 
 The bundle depends on `superpowers@claude-plugins-official`. Claude Code adds the `claude-plugins-official` marketplace the first time you start an interactive terminal session, unless a managed policy or the environment variable `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL` blocks it. If it is not registered (for example on a machine or script that never ran an interactive session), the bundle installs its other parts but shows as `failed to load` with `Dependency "superpowers@claude-plugins-official" is not installed`. Add the marketplace once, with `/plugin marketplace add anthropics/claude-plugins-official` or from a shell with `claude plugin marketplace add anthropics/claude-plugins-official`, then install the bundle again.
 
+## Set up a new machine
+
+One command sets up Claude Code, Node.js and the workbench on a new computer. It installs or updates Claude Code, sets up Node 20 or later through a version manager (fnm by default, nvm if you ask), signs you in, and then applies a profile: a JSON file that lists marketplaces, plugins, MCP servers, skills, settings and workbench steps. Everything is user-wide. The script shows a plan first and asks before it changes anything.
+
+**Linux, WSL and macOS** (needs `curl` and `git`; on macOS `git` comes with the Xcode command line tools):
+
+```
+curl -fsSL https://raw.githubusercontent.com/AbdoTaha15/claude-code-workbench/main/bootstrap/bootstrap.sh \
+  | bash -s -- [--profile <git-url[#ref]|folder|file.json>] [--node-manager fnm|nvm] [--yes] [--dry-run] \
+               [--console] [--ref <git ref>]
+```
+
+**Windows** (PowerShell 5.1 or 7; it installs Git for Windows with `winget` if Git is missing):
+
+```
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/AbdoTaha15/claude-code-workbench/main/bootstrap/bootstrap.ps1))) `
+  [-Profile <git-url[#ref]|folder|file.json>] [-NodeManager fnm|nvm] [-Yes] [-DryRun] [-Console] [-Ref <git ref>]
+```
+
+Leave out the brackets and what is inside them to get the defaults. Try `--dry-run` (`-DryRun` on Windows) first: it changes nothing and prints the plan.
+
+| Option | Meaning |
+|---|---|
+| `--profile` / `-Profile` | The profile to apply: a git URL (HTTPS only, optionally `#ref`), a folder that holds `profile.json`, or a `.json` file. Without it the [default profile](plugins/workbench/profiles/default.json) is used: the workbench and official marketplaces, `workbench-suite`, and the workbench steps `karpathy`, `statusline` and `deny-rules`. |
+| `--node-manager` / `-NodeManager` | The manager to install if none is found: `fnm` (default) or `nvm`. An installed fnm is used first, then an installed nvm. |
+| `--yes` / `-Yes` | Do not ask. Without it the script asks before installing a Node version and before applying the plan. |
+| `--dry-run` / `-DryRun` | Change nothing and show the plan. |
+| `--console` / `-Console` | Sign in for API billing (`claude auth login --console`). |
+| `--ref` / `-Ref` | The git ref of this repository to fetch (default `main`). |
+
+Exit codes: 0 done, 1 a step failed, 2 usage error, 3 a terminal is needed (run again with `--yes` or in a terminal).
+
+What it writes outside Claude Code: on Windows with fnm it adds fnm's line to the PowerShell `profile.ps1` (Windows PowerShell and PowerShell 7) unless the execution policy blocks profiles, and it appends to the user PATH only, never the machine PATH. On Linux and WSL, and on macOS without Homebrew, it installs fnm into `~/.local/share/fnm` (on macOS with Homebrew, `brew install fnm`; or nvm into `~/.nvm`) and, for fnm, appends a line to `~/.zshrc` (zsh), `~/.bashrc` (bash on Linux and WSL) or `~/.bash_profile` (bash on macOS), unless that file already mentions fnm; with any other shell it prints the line to add by hand. nvm's own installer adds its lines to your shell startup file. Those changes, Node installs and version updates are not undone by `undo`.
+
+**Profile format, secrets and undo.** The profile is one JSON file. Secrets are written as `${NAME}` and read from the environment; the value is never printed or stored in a ledger. An MCP server is stored with the `${NAME}` placeholder, so the variable must be set wherever Claude Code starts, not only when the profile is applied. The full format is in the [workbench README](plugins/workbench/README.md#profiles). To undo what a run added, see [Undo](plugins/workbench/README.md#undo-a-profile) there.
+
 ## First run
 
 Run `/workbench:setup`. It walks through a few optional steps (official language-server plugins for your languages, the status-line fallback, permission deny rules, model routing, CodeGraph and Graphify, per-area project memory). Each step shows exactly what it will write and asks yes or no. Every write is recorded in `~/.claude/workbench/ledger.json`.

@@ -1,0 +1,171 @@
+#!/usr/bin/env node
+// workbench-profile <plan|apply|undo|export> [--profile <path>] [--yes] [--dry-run] [--json]
+//                   [--node-manager-found fnm|nvm|none] [--node-default <major>] [--out <file>] [--force]
+// Exit codes: 0 done or nothing to do; 1 some items failed; 2 usage or profile error; 3 confirmation needed, no terminal.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ProfileError, currentOs, loadProfile, mergeForOs, validateProfile } from '../lib/profile/schema.mjs';
+import { exportProfile } from '../lib/profile/export.mjs';
+import { settingsFile } from '../lib/steps/util.mjs';
+import { loadLedger } from '../lib/ledger.mjs';
+import { readState } from '../lib/profile/state.mjs';
+import { planProfile } from '../lib/profile/plan.mjs';
+import { applyPlan } from '../lib/profile/apply.mjs';
+import { NoTtyError, confirm } from '../lib/profile/prompt.mjs';
+import { NOT_UNDONE, countUndo, formatUndoPlan, formatUndoReport, planUndo, runUndo } from '../lib/profile/undo.mjs';
+import { countChanges, formatPlan, formatReport, redactPlan, redactResult } from '../lib/profile/format.mjs';
+
+const usage =
+  'usage: workbench-profile <plan|apply|undo|export> [--profile <path>] [--yes] [--dry-run] [--json] [--node-manager-found fnm|nvm|none] [--node-default <major>] [--out <file>] [--force]';
+const DEFAULT_PROFILE = fileURLToPath(new URL('../profiles/default.json', import.meta.url));
+
+class UsageError extends Error {}
+
+const VALUE_FLAGS = ['--profile', '--node-manager-found', '--node-default', '--out'];
+const BOOL_FLAGS = ['--yes', '--dry-run', '--json', '--force'];
+
+function parseArgs(argv) {
+  const opts = { command: undefined, flags: {} };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (VALUE_FLAGS.includes(a)) {
+      const v = argv[++i];
+      if (v === undefined || v.startsWith('--')) throw new UsageError(`${a} needs a value`);
+      opts.flags[a] = v;
+    } else if (BOOL_FLAGS.includes(a)) opts.flags[a] = true;
+    else if (a.startsWith('-')) throw new UsageError(`unknown option ${a}`);
+    else if (opts.command === undefined) opts.command = a;
+    else throw new UsageError(`unexpected argument ${a}`);
+  }
+  const nm = opts.flags['--node-manager-found'];
+  if (nm !== undefined && !['fnm', 'nvm', 'none'].includes(nm)) throw new UsageError('--node-manager-found must be fnm, nvm or none');
+  const nd = opts.flags['--node-default'];
+  if (nd !== undefined && !/^\d+$/.test(nd)) throw new UsageError('--node-default must be a major version number');
+  return opts;
+}
+
+/** Load, merge for this OS, read the state and plan. Nothing is changed. */
+function makePlan(flags, home) {
+  const { profile, root } = loadProfile(flags['--profile'] ?? DEFAULT_PROFILE);
+  const merged = mergeForOs(profile, currentOs());
+  const nm = flags['--node-manager-found'];
+  const ctx = {
+    home,
+    profileRoot: root,
+    env: process.env,
+    nodeManager: nm === undefined || nm === 'none' ? null : nm,
+    nodeManagerChecked: nm !== undefined,
+    nodeDefaultMajor: flags['--node-default'] === undefined ? null : Number(flags['--node-default']),
+    pathEnv: process.env.PATH ?? '',
+  };
+  return planProfile(merged, readState(home), ctx);
+}
+
+const out = (text) => process.stdout.write(`${text}\n`);
+
+function plan({ flags, home }) {
+  const p = makePlan(flags, home);
+  out(flags['--json'] ? JSON.stringify(redactPlan(p), null, 2) : formatPlan(p));
+  return 0;
+}
+
+async function apply({ flags, home }) {
+  const json = flags['--json'];
+  // with --json the plan is not printed, so the owner would be asked about changes they cannot see
+  if (json && !flags['--yes'] && !flags['--dry-run']) throw new UsageError('apply --json needs --yes (or --dry-run): the plan is not shown before the question');
+  const p = makePlan(flags, home);
+  const changes = countChanges(p);
+  if (flags['--dry-run']) {
+    out(json ? JSON.stringify(redactPlan(p), null, 2) : formatPlan(p));
+    return 0;
+  }
+  if (!json) out(formatPlan(p));
+  if (changes > 0) {
+    let yes;
+    try {
+      yes = await confirm(`Apply ${changes} ${changes === 1 ? 'change' : 'changes'}? [y/N]`, { yes: flags['--yes'], ttyPath: process.env.WORKBENCH_TTY || undefined });
+    } catch (e) {
+      if (!(e instanceof NoTtyError)) throw e;
+      process.stderr.write(`workbench-profile: ${e.message}. Nothing was changed. Re-run with --yes, or in a terminal.\n`);
+      return 3;
+    }
+    if (!yes) {
+      out(json ? JSON.stringify({ cancelled: true }) : 'Cancelled. Nothing was changed.');
+      return 0;
+    }
+  }
+  const result = await applyPlan(p, { home, env: process.env });
+  out(json ? JSON.stringify({ ...redactResult(result), notUndone: NOT_UNDONE }, null, 2) : `${formatReport(result)}\n\n${NOT_UNDONE}`);
+  return result.failed.length ? 1 : 0;
+}
+
+async function undo({ flags, home }) {
+  const p = await planUndo(home);
+  const json = flags['--json'];
+  const n = countUndo(p);
+  if (n === 0) {
+    out(json ? JSON.stringify({ nothingToUndo: true }) : 'Nothing to undo.');
+    return 0;
+  }
+  const listed = { commands: p.commands.map((e) => e.inverse), changes: p.changes.map((e) => ({ kind: e.kind, file: e.file, step: e.step, ...(e.kind === 'json' ? { pointer: e.pointer } : {}) })) };
+  if (flags['--dry-run']) {
+    out(json ? JSON.stringify({ ...listed, notUndone: NOT_UNDONE }, null, 2) : `${formatUndoPlan(p)}\n\n${NOT_UNDONE}`);
+    return 0;
+  }
+  if (!json) out(formatUndoPlan(p));
+  let yes;
+  try {
+    yes = await confirm(`Undo ${n} ${n === 1 ? 'change' : 'changes'}? [y/N]`, { yes: flags['--yes'], ttyPath: process.env.WORKBENCH_TTY || undefined });
+  } catch (e) {
+    if (!(e instanceof NoTtyError)) throw e;
+    process.stderr.write(`workbench-profile: ${e.message}. Nothing was changed. Re-run with --yes, or in a terminal.\n`);
+    return 3;
+  }
+  if (!yes) {
+    out(json ? JSON.stringify({ cancelled: true }) : 'Cancelled. Nothing was changed.');
+    return 0;
+  }
+  const result = await runUndo(p, { home, env: process.env });
+  out(json ? JSON.stringify({ ...result, notUndone: NOT_UNDONE }, null, 2) : formatUndoReport(result));
+  return result.failed.length || result.skipped.length ? 1 : 0;
+}
+
+async function exportCmd({ flags, home }) {
+  const file = flags['--out'];
+  if (file === undefined) throw new UsageError('export needs --out <file>');
+  if (fs.existsSync(file) && !flags['--force']) throw new UsageError(`${file} exists; pass --force to replace it`);
+  const ledger = await loadLedger(home);
+  const { profile, dropped, notes } = exportProfile(readState(home), {
+    home,
+    ledgerSteps: ledger.entries.map((e) => e.step).filter(Boolean),
+    // what a workbench step wrote stays out (even when a profile ran the step); what a profile's settings wrote stays in
+    ledgerChanges: ledger.entries
+      .filter((e) => e.kind === 'json' && !e.step.startsWith('profile:') && path.resolve(e.file) === path.resolve(settingsFile(home)))
+      .map((e) => ({ pointer: e.pointer, mode: e.mode, added: e.added })),
+  });
+  const errors = validateProfile(profile);
+  if (errors.length) throw new Error(`export produced an invalid profile: ${errors[0]}`);
+  fs.writeFileSync(file, `${JSON.stringify(profile, null, 2)}\n`);
+  out(`Wrote ${file}`);
+  if (dropped.length) out(`Dropped (machine-specific, or holding a secret):\n${dropped.map((d) => `  ${d}`).join('\n')}`);
+  for (const n of notes) out(`Note: ${n}`);
+  return 0;
+}
+
+const COMMANDS = { plan, apply, undo, export: exportCmd };
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.command === undefined || !Object.hasOwn(COMMANDS, opts.command)) throw new UsageError(usage);
+  return COMMANDS[opts.command]({ flags: opts.flags, home: process.env.WORKBENCH_HOME || os.homedir() });
+}
+
+try {
+  process.exitCode = await main();
+} catch (e) {
+  const oneLine = e instanceof ProfileError ? e.message : String(e?.message ?? e).split(/\r?\n/)[0];
+  process.stderr.write(e instanceof ProfileError ? `workbench-profile: ${e.message}\n` : `workbench-profile: ${oneLine}\n`);
+  process.exitCode = e instanceof UsageError || e instanceof ProfileError ? 2 : 1;
+}

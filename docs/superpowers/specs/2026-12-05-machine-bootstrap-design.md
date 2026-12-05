@@ -68,7 +68,7 @@ Three ways were considered. The owner picked A.
 | --- | --- | --- |
 | `bootstrap.sh` | `bootstrap/` in the public repo | Linux, WSL and macOS starter |
 | `bootstrap.ps1` | `bootstrap/` | Native Windows starter |
-| `default-profile.json` | `bootstrap/` | The profile used when none is given |
+| `default.json` | `plugins/workbench/profiles/` | The profile used when none is given |
 | `workbench-profile` | `plugins/workbench/bin/` | The Node program: `plan`, `apply`, `undo`, `export` |
 | `lib/profile/*.mjs` | `plugins/workbench/lib/` | Profile reading, validation, planning, applying |
 | `profile` skill | `plugins/workbench/skills/profile/` | `/workbench:profile` inside Claude Code: export, and showing what differs from a profile |

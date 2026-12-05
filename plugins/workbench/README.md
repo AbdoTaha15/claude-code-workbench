@@ -1,6 +1,6 @@
 # workbench (core)
 
-The core plugin of the [workbench marketplace](../../README.md). It keeps Claude Code's always-on context small and gives you six things: a short guidance paragraph, the `delegate` skill, model routing for built-in subagents, and three housekeeping skills, `setup`, `undo` and `doctor`.
+The core plugin of the [workbench marketplace](../../README.md). It keeps Claude Code's always-on context small and gives you seven things: a short guidance paragraph, the `delegate` skill, model routing for built-in subagents, three housekeeping skills, `setup`, `undo` and `doctor`, and `profile`, which exports a machine's setup as a profile and shows what a profile would change.
 
 Install: `/plugin install workbench@workbench` (the bundle `workbench-suite` includes it). It works on its own and needs Claude Code 2.1.334 or later and Node.js 20 or later for its scripts.
 
@@ -16,6 +16,7 @@ Install: `/plugin install workbench@workbench` (the bundle `workbench-suite` inc
 | `/workbench:setup` | Optional, consented setup steps, each shown first and recorded in a ledger (see below). |
 | `/workbench:undo` | Restores exactly what setup recorded. |
 | `/workbench:doctor` | A read-only health check that never applies a fix. |
+| `/workbench:profile` | Exports this machine's user-wide setup as a profile file (`export`), or shows what a profile would change here (`diff`). It never applies a profile. |
 
 **Routing hook.** A small mod with one `agent.spawn` hook sets only the model, and only when the agent type is a built-in (`Explore`, `general-purpose`, `Plan`), the call gave no `model`, it is not a fork, teammate, workflow agent or resumed agent, and neither `CLAUDE_CODE_SUBAGENT_MODEL` nor `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` is set. Plugin and custom agents are never touched. Effort is never set automatically.
 
@@ -63,7 +64,67 @@ Runs `workbench-doctor --text` and explains every warning. Checks: recurring alw
 
 ## Command line helpers
 
-These are on PATH while the plugin is enabled (`bin/`): `workbench-docs [--cache-dir <dir>] [--grep <regex>] <page...>`, `workbench-setup <step> [--apply]`, `workbench-undo [--apply]`, `workbench-doctor [--text] [--cache-dir <dir>]`. `workbench-docs` caches pages only in the folder given with `--cache-dir` (the skills pass the plugin's data folder) or in `$CLAUDE_PLUGIN_DATA/docs`; with neither it fetches and caches nothing. Every script honours `WORKBENCH_HOME` (default: your home folder), prints nothing on stdout when it cannot do its job, and exits 0.
+These are on PATH while the plugin is enabled (`bin/`): `workbench-docs [--cache-dir <dir>] [--grep <regex>] <page...>`, `workbench-setup <step> [--apply]`, `workbench-undo [--apply]`, `workbench-doctor [--text] [--cache-dir <dir>]`, `workbench-profile <plan|apply|undo|export>` (see [Profiles](#profiles)). `workbench-docs` caches pages only in the folder given with `--cache-dir` (the skills pass the plugin's data folder) or in `$CLAUDE_PLUGIN_DATA/docs`; with neither it fetches and caches nothing. Every script honours `WORKBENCH_HOME` (default: your home folder), prints nothing on stdout when it cannot do its job, and exits 0, except `workbench-profile`, whose exit codes are listed under [Undo a profile](#undo-a-profile).
+
+## Profiles
+
+A profile is one JSON file that describes a user-wide Claude Code setup. The [bootstrap command](../../README.md#set-up-a-new-machine) applies one on a new machine; `workbench-profile` is the program behind it. Every key except `version` is optional, and an unknown key is an error, which catches typos.
+
+```json
+{
+  "version": 1,
+  "node": { "version": "lts" },
+  "marketplaces": ["https://github.com/AbdoTaha15/claude-code-workbench.git"],
+  "plugins": ["workbench-suite@workbench"],
+  "mcpServers": {
+    "github": { "type": "http", "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" } }
+  },
+  "connectors": [],
+  "skills": ["skills/my-skill"],
+  "settings": { "model": "opus" },
+  "workbench": ["karpathy", "statusline", "deny-rules"],
+  "os": { "windows": { "settings": { "model": "sonnet" } } }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `node.version` | `lts` (default) or a major version of 20 or more. |
+| `marketplaces` | Marketplace sources, added user-wide. HTTPS URLs only. |
+| `plugins` | `name@marketplace` ids, installed user-wide. |
+| `mcpServers` | User-scope MCP servers, in the shape Claude Code uses. `${NAME}` in `env` or `headers` is read from the environment. |
+| `connectors` | claude.ai connectors, listed as a reminder only. The program never adds one: each shows in the plan as `skip`. Add it yourself in claude.ai Settings → Connectors, then sign in with `/mcp`. |
+| `skills` | Folders inside the profile repo, each copied to `~/.claude/skills/<folder name>/`. |
+| `settings` | Keys merged into `~/.claude/settings.json`. Objects merge key by key, arrays get missing values added, any other value is set. |
+| `workbench` | User-wide setup steps to run: `karpathy`, `statusline`, `deny-rules`, `intel`. `lsp` and `memory-scaffold` are per project and are refused. |
+| `os` | Optional sections for `linux` (WSL counts as linux), `macos` and `windows`. The section for the current system is merged over the rest. |
+
+**The default profile.** With no profile given, the bootstrap uses [`profiles/default.json`](profiles/default.json): the workbench marketplace, the official marketplace (as an HTTPS URL, because `workbench-suite` depends on `superpowers@claude-plugins-official`), `workbench-suite@workbench`, and the steps `karpathy`, `statusline` and `deny-rules`. `intel` is left out because it installs outside tools, so ask for it in your own profile.
+
+**Plan first.** `workbench-profile plan --profile <file|folder>` reads the profile and the machine and prints what would change. Each item is `present`, `add`, `update` or `skip` with a reason. An `update` that replaces one of your settings or skill files lists the old and new value, so nothing is replaced unseen. Each run also updates Claude Code, the profile's marketplaces and its plugins; these are listed as update checks, not counted as changes and not undone. A second run right after a first one plans no changes.
+
+**Secrets.** Write a secret as `${NAME}`. If that variable is not set, the MCP server is skipped and the plan names the variable. The server is stored in `~/.claude.json` with the `${NAME}` placeholder, not the value: Claude Code reads the variable each time it starts, so it must be set wherever Claude Code starts (your shell profile, or the Windows user environment), not only when you apply the profile. Secret values are never printed, logged, written to a profile or recorded in a ledger. The JSON for `claude mcp add-json` is passed on stdin, so it is not in the process list either.
+
+**Export.** `/workbench:profile export [file]` (or `workbench-profile export --out <file>`) writes this machine's user-wide setup as a profile. It drops settings and MCP servers that hold a path from this machine and says so, turns MCP `env` and header values into `${NAME}` placeholders, cuts credentials and query strings from MCP server URLs and credentials from marketplace URLs (with a note for each), drops an MCP server whose `args` look like they hold a secret (a value after an option such as `--api-key`, `--token`, `--secret` or `--password`, a `NAME=value` with such a name, or a value starting with `Bearer `), and never exports `env`, `apiKeyHelper`, `hooks`, `statusLine` or `permissions.allow`. Anything else in an MCP server's `command`, `args` and `url` is copied as it is: those checks catch the usual forms, not every secret. Settings a profile applied are exported again; settings a workbench step wrote are not. Skill folders are listed, not copied: copy them into your profile repo yourself. Read the file, the MCP servers above all, before you commit or share it.
+
+**Diff.** `/workbench:profile diff [source]` explains what a profile would change here. With no source it uses the default profile. Run this way, without the bootstrap's flags, the Node item says "not checked here".
+
+**`--json`.** `plan --json` and `apply --dry-run --json` print the plan as JSON. `apply --json` needs `--yes`, because the plan is not printed before the question.
+
+**Applying** is done from a terminal with the bootstrap command, not inside a session.
+
+## Undo a profile
+
+Run this from a terminal, not inside a session. After a bootstrap run, the program is in the folder the bootstrap fetched:
+
+```
+node ~/.claude/workbench/bootstrap/workbench/plugins/workbench/bin/workbench-profile undo --dry-run
+node ~/.claude/workbench/bootstrap/workbench/plugins/workbench/bin/workbench-profile undo
+```
+
+On Windows PowerShell, use `node "$env:USERPROFILE\.claude\workbench\bootstrap\workbench\plugins\workbench\bin\workbench-profile" undo`.
+
+The first line only shows the plan. Undo then runs the inverse of each Claude Code command the run made (newest first) and reverts the file and settings changes it recorded, including those of the workbench steps it ran (they are marked `"origin": "profile"` in the setup ledger), and removes skill folders it created once they are empty. Changes `/workbench:setup` made itself are left alone, even for the same step. CLI changes are in `~/.claude/workbench/profile-ledger.json`; file and settings changes are in `~/.claude/workbench/ledger.json`. Only what the run itself added is recorded: anything that was there before is never removed. These are not undone, and both the apply and the undo report say so: Claude Code and plugin version updates, Node installs, PATH entries, shell lines, global tools, plugins installed as dependencies of a profile plugin (for example the plugins `workbench-suite` pulls in), and an MCP server the profile replaced (the old config is not kept). Exit codes are 0 done or nothing to do, 1 some items failed or were skipped, 2 usage or profile error, 3 a terminal is needed (use `--yes`).
 
 ## Tests
 

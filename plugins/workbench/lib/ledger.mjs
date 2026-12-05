@@ -14,7 +14,7 @@ const ledgerPath = (home) => path.join(workbenchDir(home), 'ledger.json');
 const enoent = (e) => e?.code === 'ENOENT';
 
 /** Write via a temp file in the same directory plus rename. Follows a symlinked target instead of replacing it. */
-async function atomicWrite(file, data, mode) {
+export async function atomicWrite(file, data, mode) {
   let target = file;
   try {
     target = await fs.realpath(file);
@@ -62,6 +62,7 @@ function validate(ledger) {
     if (typeof e.step !== 'string') bad(`${at} has no step`);
     if (typeof e.file !== 'string' || !path.isAbsolute(e.file)) bad(`${at} has no absolute file path`);
     if (typeof e.existed !== 'boolean') bad(`${at} has no "existed"`);
+    if ('origin' in e && typeof e.origin !== 'string') bad(`${at} has a bad origin`);
     if (e.kind === 'json') {
       if (typeof e.pointer !== 'string' || !e.pointer.startsWith('/')) bad(`${at} has a bad pointer`);
       if (e.mode !== 'set' && e.mode !== 'append-unique') bad(`${at} has a bad mode`);
@@ -76,7 +77,7 @@ function validate(ledger) {
   return ledger;
 }
 
-async function loadLedger(home) {
+export async function loadLedger(home) {
   const raw = await readIfExists(ledgerPath(home));
   if (raw === null) return { version: 1, entries: [] };
   let parsed;
@@ -90,11 +91,15 @@ async function loadLedger(home) {
 
 const saveLedger = (home, ledger) => atomicWrite(ledgerPath(home), JSON.stringify(ledger, null, 2) + '\n', 0o600);
 
+/** `{ origin }` when one is given, else nothing: entries without an origin look exactly as before. */
+const originOf = (origin) => (origin === undefined ? {} : { origin });
+
 /**
- * Record a change to one JSON pointer of a settings-style file, then write the file.
+ * Record a change to one JSON pointer of a settings-style file, then write the file. Returns whether it did.
  * mode 'set': replace the value. mode 'append-unique': value is an array; only values not already present are added.
+ * `origin` (optional) marks who made the change, in the same entry: workbench-profile passes 'profile'.
  */
-export async function recordAndWriteJson(home, { step, file, pointer, value, mode }) {
+export async function recordAndWriteJson(home, { step, file, pointer, value, mode, origin }) {
   file = path.resolve(file);
   const raw = await readIfExists(file);
   let parsed;
@@ -106,23 +111,25 @@ export async function recordAndWriteJson(home, { step, file, pointer, value, mod
   }
   const ledger = await loadLedger(home);
   const change = applyChange(parsed.doc, { pointer, value, mode });
-  if (change === null) return; // already in the requested state: nothing to record, nothing to write
-  ledger.entries.push({ kind: 'json', step, file, pointer, mode, fileExisted: raw !== null, ...change });
+  if (change === null) return false; // already in the requested state: nothing to record, nothing to write
+  ledger.entries.push({ kind: 'json', step, file, pointer, mode, fileExisted: raw !== null, ...change, ...originOf(origin) });
   await saveLedger(home, ledger);
   await atomicWrite(file, serializeSettings(parsed.doc, parsed), undefined);
+  return true;
 }
 
 /**
  * Record the previous content (or absence) of `file`, then write `content`. A file that already holds exactly
  * `content` (and is executable when asked) is left alone and not recorded: undo must not "restore" it.
+ * Returns whether it wrote. `origin` as for recordAndWriteJson.
  */
-export async function recordAndWriteFile(home, { step, file, content, executable = false }) {
+export async function recordAndWriteFile(home, { step, file, content, executable = false, origin }) {
   file = path.resolve(file);
   const raw = await readIfExists(file);
   if (raw !== null && raw.equals(Buffer.from(content))) {
-    if (!executable || (await fs.stat(file)).mode & 0o100) return;
+    if (!executable || (await fs.stat(file)).mode & 0o100) return false;
   }
-  const entry = { kind: 'file', step, file, existed: raw !== null, sha256: sha256(Buffer.from(content)) };
+  const entry = { kind: 'file', step, file, existed: raw !== null, sha256: sha256(Buffer.from(content)), ...originOf(origin) };
   let mode;
   if (raw !== null) {
     const utf8 = raw.toString('utf8');
@@ -138,6 +145,7 @@ export async function recordAndWriteFile(home, { step, file, content, executable
   ledger.entries.push(entry);
   await saveLedger(home, ledger);
   await atomicWrite(file, content, mode);
+  return true;
 }
 
 async function revertEntry(e) {
@@ -168,9 +176,9 @@ async function revertEntry(e) {
  * is no longer valid JSON, or a plain file was edited after setup) is reported in `skipped` and stays in the ledger.
  * The ledger is rewritten after each revert; problems after that point come back in `warnings`, not as a throw.
  */
-export async function undoAll(home, { apply }) {
+export async function undoAll(home, { apply, only } = {}) {
   const ledger = await loadLedger(home);
-  const plan = [...ledger.entries].reverse();
+  const plan = [...ledger.entries].reverse().filter((e) => !only || only(e));
   if (!apply) return { reverted: [], skipped: [], plan, warnings: [] };
   const reverted = [];
   const skipped = [];
@@ -193,18 +201,20 @@ export async function undoAll(home, { apply }) {
       skipped.push({ entry, reason: e.message });
     }
   }
-  if (skipped.length === 0) {
+  if (only) {
+    // a filtered undo leaves the folder alone (the profile ledger lives there); drop only an emptied setup ledger
+    if (skipped.length === 0 && remaining.length === 0) await fs.rm(ledgerPath(home), { force: true }).catch(() => {});
+  } else if (skipped.length === 0) {
     const dir = workbenchDir(home);
-    const inside = (f) => !path.relative(dir, f).startsWith('..');
+    const keep = new Set(reverted.filter((e) => e.kind === 'file' && e.existed).map((e) => path.resolve(e.file)));
     try {
-      if (reverted.some((e) => e.kind === 'file' && e.existed && inside(e.file))) {
-        // a file that existed before setup was put back inside our folder: keep it, remove only what is ours
-        await fs.rm(ledgerPath(home), { force: true });
-        await fs.rm(path.join(dir, 'hq-root'), { force: true });
-        await fs.rmdir(dir).catch(() => {});
-      } else {
-        await fs.rm(dir, { recursive: true, force: true });
+      // remove only what setup owns; a restored pre-existing file and other tools' files (profile ledger) stay
+      for (const f of [ledgerPath(home), path.join(dir, 'hq-root'), path.join(dir, 'statusline.sh')]) {
+        if (!keep.has(path.resolve(f))) await fs.rm(f, { force: true });
       }
+      await fs.rmdir(dir).catch((e) => {
+        if (e.code !== 'ENOTEMPTY' && e.code !== 'ENOENT') throw e;
+      });
     } catch (e) {
       warnings.push(`could not remove ${dir}: ${e.message}`);
     }
