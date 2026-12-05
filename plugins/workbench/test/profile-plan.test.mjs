@@ -210,13 +210,32 @@ test('node: lts with a default of 22 is present; 22 with a default of 20 is add 
   ]);
 });
 
-test('node: nvm commands, and no manager is a skip', () => {
-  let { items } = planProfile({ version: 1, node: { version: '24' } }, emptyState, { ...ctx, nodeManager: 'nvm', nodeDefaultMajor: 22 });
+test('node: nvm on macOS and Linux runs through bash, since nvm is a shell function', () => {
+  let { items } = planProfile({ version: 1, node: { version: '24' } }, emptyState, { ...ctx, platform: 'linux', nodeManager: 'nvm', nodeDefaultMajor: 22 });
+  assert.deepEqual(items[0].ops, [
+    { kind: 'node', command: ['bash', '-c', '. "${NVM_DIR:-$HOME/.nvm}/nvm.sh" && nvm install 24 && nvm alias default 24'] },
+  ]);
+  ({ items } = planProfile({ version: 1, node: { version: 'lts' } }, emptyState, { ...ctx, platform: 'darwin', nodeManager: 'nvm', nodeDefaultMajor: 18 }));
+  assert.deepEqual(items[0].ops, [
+    { kind: 'node', command: ['bash', '-c', `. "\${NVM_DIR:-$HOME/.nvm}/nvm.sh" && nvm install --lts && nvm alias default 'lts/*'`] },
+  ]);
+});
+
+test('node: nvm-windows runs nvm.exe directly', () => {
+  let { items } = planProfile({ version: 1, node: { version: 24 } }, emptyState, { ...ctx, platform: 'win32', nodeManager: 'nvm', nodeDefaultMajor: 22 });
   assert.deepEqual(items[0].ops, [
     { kind: 'node', command: ['nvm', 'install', '24'] },
-    { kind: 'node', command: ['nvm', 'alias', 'default', '24'] },
+    { kind: 'node', command: ['nvm', 'use', '24'] },
   ]);
-  ({ items } = planProfile({ version: 1, node: { version: 'lts' } }, emptyState, { ...ctx, nodeManager: null, nodeDefaultMajor: 18 }));
+  ({ items } = planProfile({ version: 1, node: { version: 'lts' } }, emptyState, { ...ctx, platform: 'win32', nodeManager: 'nvm', nodeDefaultMajor: null }));
+  assert.deepEqual(items[0].ops, [
+    { kind: 'node', command: ['nvm', 'install', 'lts'] },
+    { kind: 'node', command: ['nvm', 'use', 'lts'] },
+  ]);
+});
+
+test('node: no manager is a skip', () => {
+  const { items } = planProfile({ version: 1, node: { version: 'lts' } }, emptyState, { ...ctx, nodeManager: null, nodeDefaultMajor: 18 });
   assert.equal(items[0].action, 'skip');
   assert.equal(items[0].reason, 'no Node version manager found');
 });
@@ -287,6 +306,29 @@ test('step commands become claude ops with inverses, and other programs become n
     { kind: 'claude', args: ['plugin', 'install', 'workbench-intel@workbench'], inverse: ['plugin', 'uninstall', 'workbench-intel@workbench', '-s', 'user'] },
     { kind: 'step', step: 'intel' },
   ]);
+});
+
+test('re-run: intel with its tools on PATH and its plugin installed is present', () => {
+  const c = newCtx();
+  const bin = tmp('wbplan-bin-');
+  for (const n of ['codegraph', 'graphify-mcp', 'uv']) put(path.join(bin, n), '#!/bin/sh\n'), fs.chmodSync(path.join(bin, n), 0o755);
+  const { items } = planProfile({ version: 1, workbench: ['intel'] }, { ...emptyState, plugins: ['workbench-intel@workbench'] }, { ...c, pathEnv: bin });
+  assert.deepEqual(actions(items), [['workbench:intel', 'present']]);
+  assert.deepEqual(items[0].ops, []);
+});
+
+test('re-run: karpathy commands already satisfied by the state are dropped', () => {
+  const c = newCtx();
+  const market = { name: 'karpathy-skills', key: 'github:forrestchang/andrej-karpathy-skills' };
+  let { items } = planProfile({ version: 1, workbench: ['karpathy'] }, { ...emptyState, marketplaces: [market], plugins: ['andrej-karpathy-skills@karpathy-skills'] }, c);
+  assert.deepEqual(actions(items), [['workbench:karpathy', 'present']]);
+  assert.deepEqual(items[0].ops, []);
+
+  // the marketplace is known under another name in github form: only the install is left
+  put(path.join(c.home, '.claude', 'plugins', 'known_marketplaces.json'), { mirror: { source: { source: 'github', repo: 'forrestchang/andrej-karpathy-skills' } } });
+  ({ items } = planProfile({ version: 1, workbench: ['karpathy'] }, readState(c.home), c));
+  assert.equal(items[0].action, 'add');
+  assert.deepEqual(items[0].ops.map((o) => o.args?.slice(0, 2) ?? o.kind), [['plugin', 'install'], 'step']);
 });
 
 // ---- order ----

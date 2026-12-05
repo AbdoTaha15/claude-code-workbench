@@ -34,9 +34,15 @@ function planNode(profile, ctx) {
     const ver = want === 'lts' ? 'lts-latest' : want;
     return [item('node', want, 'add', [{ kind: 'node', command: ['fnm', 'install', ver] }, { kind: 'node', command: ['fnm', 'default', ver] }])];
   }
+  if (m === 'nvm' && (ctx.platform ?? process.platform) === 'win32') {
+    // nvm-windows is a real nvm.exe
+    return [item('node', want, 'add', [{ kind: 'node', command: ['nvm', 'install', want] }, { kind: 'node', command: ['nvm', 'use', want] }])];
+  }
   if (m === 'nvm') {
-    const ver = want === 'lts' ? 'lts/*' : want;
-    return [item('node', want, 'add', [{ kind: 'node', command: ['nvm', 'install', ver] }, { kind: 'node', command: ['nvm', 'alias', 'default', ver] }])];
+    // nvm is a shell function on macOS and Linux: load it in bash first. `want` is "lts" or digits (validated).
+    const [inst, alias] = want === 'lts' ? ['--lts', "'lts/*'"] : [want, want];
+    const script = `. "\${NVM_DIR:-$HOME/.nvm}/nvm.sh" && nvm install ${inst} && nvm alias default ${alias}`;
+    return [item('node', want, 'add', [{ kind: 'node', command: ['bash', '-c', script] }])];
   }
   return [item('node', want, 'skip', [], { reason: 'no Node version manager found' })];
 }
@@ -233,12 +239,19 @@ export function splitCommand(line) {
   return words;
 }
 
-function commandOp(line) {
+/** The op for a step's command line, or null when the state already has what it adds (a recorded inverse would undo it). */
+function commandOp(line, state) {
   const words = splitCommand(line);
   if (words[0] !== 'claude') return { kind: 'node', command: words };
   const args = words.slice(1);
-  if (args[0] === 'plugin' && args[1] === 'marketplace' && args[2] === 'add') return { kind: 'claude', args, inverse: null, needsName: true };
-  if (args[0] === 'plugin' && args[1] === 'install') return { kind: 'claude', args, inverse: ['plugin', 'uninstall', args[2], '-s', 'user'] };
+  if (args[0] === 'plugin' && args[1] === 'marketplace' && args[2] === 'add') {
+    if (state.marketplaces.some((m) => m.key === marketplaceKey(args[3]))) return null;
+    return { kind: 'claude', args, inverse: null, needsName: true };
+  }
+  if (args[0] === 'plugin' && args[1] === 'install') {
+    if (state.plugins.includes(args[2])) return null;
+    return { kind: 'claude', args, inverse: ['plugin', 'uninstall', args[2], '-s', 'user'] };
+  }
   return { kind: 'claude', args, inverse: null };
 }
 
@@ -262,12 +275,12 @@ function writeOp(w, step, replaces) {
   return { kind: 'json', file: w.file, pointer: w.pointer, value: w.value, mode: w.mode, step };
 }
 
-function planWorkbench(profile, ctx, pluginItems) {
+function planWorkbench(profile, state, ctx, pluginItems) {
   const pluginsAdded = pluginItems.some((it) => it.action === 'add');
   return (profile.workbench ?? []).map((name) => {
     const p = STEPS[name].plan({ home: ctx.home, cwd: ctx.home, pathEnv: ctx.pathEnv, areas: [] });
     const replaces = [];
-    const ops = [...p.writes.map((w) => writeOp(w, name, replaces)).filter(Boolean), ...p.commands.map(commandOp)];
+    const ops = [...p.writes.map((w) => writeOp(w, name, replaces)).filter(Boolean), ...p.commands.map((c) => commandOp(c, state))].filter(Boolean);
     if (!ops.length) {
       // statusline needs workbench-hq's script; when this run installs plugins, the step is planned again after them.
       if (name === 'statusline' && statusline.findHqRoot(ctx.home) === null) {
@@ -300,7 +313,7 @@ export function planProfile(profile, state, ctx) {
     ...planConnectors(profile),
     ...planSkills(profile, ctx),
     ...planSettings(profile, state, ctx),
-    ...planWorkbench(profile, ctx, pluginItems),
+    ...planWorkbench(profile, state, ctx, pluginItems),
   ];
   return { items, updateChecks };
 }
