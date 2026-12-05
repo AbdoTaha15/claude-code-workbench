@@ -10,6 +10,8 @@
 # it sets $LASTEXITCODE and returns instead; from another program, add `; exit $LASTEXITCODE`.
 # -DryRun changes nothing: it fetches into a temp folder (removed at the end) and shows the plan.
 # Works in Windows PowerShell 5.1 and PowerShell 7. It never relies on $PSScriptRoot.
+# With WB_BOOTSTRAP_KEEP_PATH=1 the session PATH is not refreshed from the registry at the start, so tests can hide
+# the machine's tools.
 
 param(
   [Alias('Profile')][string]$ProfileSource = '',
@@ -105,7 +107,7 @@ function Install-WingetPackage([string]$Id, [string]$Name) {
   # winget asks to accept the source and package agreements on first use; -Yes means do not ask.
   if ($WB.Yes) { $a += @('--accept-source-agreements', '--accept-package-agreements') }
   & $winget @a
-  if ($LASTEXITCODE -ne 0) { Stop-Bootstrap "${Name}: winget install --id $Id -e failed (exit code $LASTEXITCODE)" }
+  if ($LASTEXITCODE -ne 0) { Stop-Bootstrap "${Name}: winget $($a -join ' ') failed (exit code $LASTEXITCODE)" }
 }
 
 # Sets $WB.GitExe; in a dry run with git missing, leaves it empty.
@@ -219,6 +221,104 @@ function Get-NodeManagerName([string]$Nm) {
   return $Nm
 }
 
+$WbFnmLine = 'if (Get-Command fnm -ErrorAction SilentlyContinue) { fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression }'
+
+# Reads a text file whose encoding is told by its BOM (UTF-16 or UTF-8), else taken as UTF-8.
+# Returns @{ Text; Encoding }, the encoding without a BOM, for appending in kind.
+function Read-TextFile([string]$Path) {
+  $b = [IO.File]::ReadAllBytes($Path)
+  $enc = New-Object System.Text.UTF8Encoding($false)
+  $skip = 0
+  if ($b.Length -ge 2 -and $b[0] -eq 0xFF -and $b[1] -eq 0xFE) {
+    $enc = New-Object System.Text.UnicodeEncoding($false, $false)
+    $skip = 2
+  } elseif ($b.Length -ge 2 -and $b[0] -eq 0xFE -and $b[1] -eq 0xFF) {
+    $enc = New-Object System.Text.UnicodeEncoding($true, $false)
+    $skip = 2
+  } elseif ($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF) {
+    $skip = 3
+  }
+  return @{ Text = $enc.GetString($b, $skip, $b.Length - $skip); Encoding = $enc }
+}
+
+# Appends fnm's line to a profile, creating it if missing. Keeps the content, encoding and line endings; starts on a
+# new line only if the file doesn't end with one.
+function Add-ProfileText([string]$Path) {
+  [IO.Directory]::CreateDirectory((Split-Path -Parent $Path)) | Out-Null
+  $enc = New-Object System.Text.UTF8Encoding($false)
+  $nl = "`r`n"
+  $lead = ''
+  if (Test-LiteralPath $Path 'Leaf') {
+    $f = Read-TextFile $Path
+    $enc = $f.Encoding
+    if (-not $f.Text.Contains("`r`n") -and $f.Text.Contains("`n")) { $nl = "`n" }
+    if ($f.Text.Length -gt 0 -and -not $f.Text.EndsWith("`n")) { $lead = $nl }
+  }
+  [IO.File]::AppendAllText($Path, "$lead# fnm (added by the workbench bootstrap)$nl$WbFnmLine$nl", $enc)
+}
+
+function Test-ClientWindows {
+  $k = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+  return ($k -and ($k.PSObject.Properties.Name -contains 'InstallationType') -and $k.InstallationType -eq 'Client')
+}
+
+# The execution policy a new window of the PowerShell at $Exe gets: asked of a fresh process, without this run's own
+# -ExecutionPolicy, which reaches child processes through PSExecutionPolicyPreference.
+function Get-NewShellExecutionPolicy([string]$Exe) {
+  $saved = $env:PSExecutionPolicyPreference
+  $ErrorActionPreference = 'Continue'
+  $out = ''
+  try {
+    $env:PSExecutionPolicyPreference = $null
+    $out = (& $Exe -NoProfile -NonInteractive -Command 'Get-ExecutionPolicy' 2>$null) | Out-String
+  } finally {
+    $env:PSExecutionPolicyPreference = $saved
+  }
+  if ($LASTEXITCODE -ne 0 -or -not $out.Trim()) { return 'Unknown' }
+  return $out.Trim()
+}
+
+# The CurrentUserAllHosts profile folders of Windows PowerShell 5.1 and PowerShell 7, each with the program whose
+# execution policy decides whether it loads. MyDocuments follows a OneDrive-redirected Documents folder.
+function Get-PowerShellProfileTargets {
+  $docs = [Environment]::GetFolderPath('MyDocuments')
+  if (-not $docs) { return }
+  @{ Dir = (Join-Path $docs 'WindowsPowerShell'); Exe = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') }
+  @{ Dir = (Join-Path $docs 'PowerShell'); Exe = (Get-CommandPath 'pwsh') }
+}
+
+# Adds fnm's documented PowerShell line to each profile.ps1, unless a profile of that PowerShell already mentions fnm,
+# or its execution policy would stop the profile loading (then it prints the line to add by hand).
+function Add-FnmProfileLine([object[]]$Targets) {
+  foreach ($t in $Targets) {
+    $file = Join-Path $t.Dir 'profile.ps1'
+    $mention = $null
+    foreach ($f in @($file, (Join-Path $t.Dir 'Microsoft.PowerShell_profile.ps1'))) {
+      if ((Test-LiteralPath $f 'Leaf') -and ((Read-TextFile $f).Text -cmatch 'fnm')) {
+        $mention = $f
+        break
+      }
+    }
+    if ($mention) {
+      Write-Step "Shell setup: $mention already mentions fnm"
+      continue
+    }
+    $policy = 'RemoteSigned' # PowerShell 7's default on Windows, when it isn't installed yet
+    if ($t.Exe) { $policy = Get-NewShellExecutionPolicy $t.Exe }
+    if ($policy -eq 'Restricted' -or $policy -eq 'AllSigned' -or $policy -eq 'Unknown' -or
+      ($policy -eq 'Undefined' -and (Test-ClientWindows))) {
+      Write-Step "Shell setup: the execution policy ($policy) stops PowerShell loading $file, so it was not changed; to use fnm there, allow scripts (Set-ExecutionPolicy -Scope CurrentUser RemoteSigned) and add this line to it: $WbFnmLine"
+      continue
+    }
+    if ($WB.Dry) {
+      Write-Step "Shell setup: would add fnm's shell line to $file"
+      continue
+    }
+    Add-ProfileText $file
+    Write-Step "Shell setup: added fnm to $file"
+  }
+}
+
 # Returns fnm, nvm or none. fnm wins when both are installed; nvm-windows is left alone.
 function Find-NodeManager {
   $f = Get-FnmPath
@@ -243,6 +343,7 @@ function Initialize-NodeManager {
   if ($WB.Nm -ne 'none') { return }
   if ($WB.Dry) {
     Write-Step "Node manager: would install $(Get-NodeManagerName $want) with winget, then the Node LTS"
+    if ($want -eq 'fnm') { Add-FnmProfileLine @(Get-PowerShellProfileTargets) }
     return
   }
   if ($want -eq 'fnm') {
@@ -255,6 +356,7 @@ function Initialize-NodeManager {
   $WB.Nm = Find-NodeManager
   if ($WB.Nm -ne $want) { Stop-Bootstrap "Node manager: $(Get-NodeManagerName $want) was installed but cannot be found" }
   Write-Step "Node manager: installed $(Get-NodeManagerName $want)"
+  if ($want -eq 'fnm') { Add-FnmProfileLine @(Get-PowerShellProfileTargets) }
 }
 
 # Runs node through the manager, so it works in a fresh session where the manager's setup hasn't loaded.
@@ -333,8 +435,37 @@ function Initialize-Node {
   Write-Step "Node $major ($($WB.Nm) default): installed the LTS"
 }
 
-# Makes `node` reachable for Claude Code however it starts: the manager's default folder goes on the user PATH,
-# appended once if neither the user nor the machine PATH has it. The machine PATH is only read.
+# True when the ;-separated $PathValue has $Dir, comparing each entry with its %VARS% expanded, case-insensitively and
+# ignoring a trailing \.
+function Test-PathHas([string]$PathValue, [string]$Dir) {
+  foreach ($p in @($PathValue -split ';')) {
+    if ($p -and (Test-SamePath ([Environment]::ExpandEnvironmentVariables($p)) $Dir)) { return $true }
+  }
+  return $false
+}
+
+# The Path value of a registry key as stored, with %VARS% left unexpanded; '' when there is none.
+function Get-RawPathValue([Microsoft.Win32.RegistryKey]$Key) {
+  if (-not $Key) { return '' }
+  return [string]$Key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+}
+
+# Appends one entry to the Path value of $Key and writes it back as REG_EXPAND_SZ, so %VARS% entries keep working.
+function Add-RegistryPathEntry([Microsoft.Win32.RegistryKey]$Key, [string]$Dir) {
+  $raw = (Get-RawPathValue $Key).TrimEnd(';')
+  if ($raw) { $new = "$raw;$Dir" } else { $new = $Dir }
+  $Key.SetValue('Path', $new, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+}
+
+# Tells running programs (Explorer, so new terminals) that the environment changed: setting a user variable
+# through .NET broadcasts WM_SETTINGCHANGE. The throwaway variable is removed again.
+function Send-EnvironmentChange {
+  [Environment]::SetEnvironmentVariable('WB_BOOTSTRAP_ENV_CHANGED', '1', 'User')
+  [Environment]::SetEnvironmentVariable('WB_BOOTSTRAP_ENV_CHANGED', $null, 'User')
+}
+
+# Makes `node` reachable for Claude Code however it starts: the manager's default folder goes on the user PATH
+# (HKCU\Environment), appended once if neither the user nor the machine PATH has it. The machine PATH is only read.
 function Add-NodeToUserPath {
   if ($WB.Nm -eq 'fnm') {
     $dir = Get-FnmDefaultDir
@@ -342,20 +473,20 @@ function Add-NodeToUserPath {
     $dir = Get-EnvValue 'NVM_SYMLINK'
     if (-not $dir) { Stop-Bootstrap 'PATH: NVM_SYMLINK is not set; reinstall nvm-windows' }
   }
-  $user = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+  try { $user = Get-RawPathValue $key } finally { if ($key) { $key.Close() } }
   $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-  foreach ($p in @(@($user -split ';') + @($machine -split ';'))) {
-    if ($p -and (Test-SamePath $p $dir)) {
-      Write-Step "PATH: $dir is on the PATH"
-      return
-    }
+  if ((Test-PathHas $user $dir) -or (Test-PathHas $machine $dir)) {
+    Write-Step "PATH: $dir is on the PATH"
+    return
   }
   if ($WB.Dry) {
     Write-Step "PATH: would add $dir to the user PATH"
     return
   }
-  if ($user) { $new = $user.TrimEnd(';') + ';' + $dir } else { $new = $dir }
-  [Environment]::SetEnvironmentVariable('Path', $new, 'User')
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment')
+  try { Add-RegistryPathEntry $key $dir } finally { $key.Close() }
+  Send-EnvironmentChange
   $env:Path = $env:Path.TrimEnd(';') + ';' + $dir
   Write-Step "PATH: added $dir to the user PATH"
 }
@@ -503,6 +634,8 @@ function Invoke-Bootstrap {
     }
     Write-Step 'Console: found'
   }
+  # Tools installed after this window opened are on the registry PATH, not yet in this session's.
+  if ($env:WB_BOOTSTRAP_KEEP_PATH -ne '1') { Update-SessionPath }
   Assert-Prerequisite
 
   $missing = New-Object System.Collections.Generic.List[string]
