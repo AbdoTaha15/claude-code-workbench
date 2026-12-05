@@ -39,7 +39,7 @@ The shim finds the plugin through `~/.claude/workbench/hq-root`, which the plugi
 
 ## Where it works
 
-See the [compatibility table](../../docs/compatibility.md). Mods do not run on Desktop WSL or SSH sessions or on native Windows, and they draw nothing under `claude -p`.
+See the [compatibility table](../../docs/compatibility.md). Mods do not run in the Desktop app's WSL sessions, nor in its SSH sessions when the plugin is installed only on your computer, and they draw nothing under `claude -p`. They do run on native Windows; the status-line fallback there needs Git Bash (see [Native Windows](../../docs/compatibility.md#native-windows)).
 
 ## Tests
 

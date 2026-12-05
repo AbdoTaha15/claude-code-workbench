@@ -55,7 +55,8 @@ Then try:
 | Terminal CLI (incl. IDE terminals, JetBrains) | pane, band, agent rows | status line if mods are blocked |
 | Desktop Code tab, local session | pane, band, one-line agent rows | none |
 | VS Code extension 2.1.299+ | pane (docks at 800 px or wider, else inline), band, agent rows in Focus view (2.1.326+) | none |
-| Desktop WSL / SSH session, native Windows | none (plugins don't load) | documented only |
+| Native Windows (terminal, Desktop Code tab, VS Code) | as on the rows above | needs Node 20+ on PATH; Git Bash for the status line and the `bin/` scripts (see [Native Windows](docs/compatibility.md#native-windows)) |
+| Desktop WSL session; Desktop SSH session for plugins installed only on your computer | none (plugins don't load) | documented only |
 | Managed org blocking user mods | none | status line + classic hooks |
 | `claude -p` / SDK | hooks run, nothing drawn | none |
 

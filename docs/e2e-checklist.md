@@ -75,11 +75,22 @@ Do these on each surface: terminal (also an 80-column terminal), Desktop Code ta
 - [ ] CodeGraph already registered by its own `codegraph install`: setup's `intel` plan notes that Claude Code uses that entry and ignores the plugin's duplicate. After installing `workbench-intel`, `/mcp` shows exactly one `codegraph` server (connected) plus `graphify`.
 - [ ] A graphify install without the `mcp` extra crashes at start with ImportError. Confirm the `intel` step's plan installs `graphifyy[mcp]` (doctor does not detect this case).
 
+## Native Windows
+
+Do these on Windows itself (not WSL), with Node.js 20+ on PATH, in a PowerShell terminal running `claude`, then in the Desktop Code tab with a local (not WSL) session, then in VS Code. See [compatibility.md](compatibility.md#native-windows).
+
+- [ ] Plugins load: `/plugin` shows `workbench`, `workbench-hq`, `workbench-memory` enabled with an empty Errors tab, and the mods show as loaded. The band and `/workbench-hq` pane appear as on the other surfaces.
+- [ ] Hooks run in exec form: the guidance text is in context at session start, and tasks Claude creates are written by the classic hook to the state file under `%USERPROFILE%\.claude\plugins\data\workbench-hq-*\`. Then take `node` off PATH and start a session: Claude Code reports a non-blocking hook error and the session carries on.
+- [ ] With Git for Windows installed: Claude runs `workbench-doctor` through the Bash tool (`/workbench:doctor`) without a "command not found" or "not recognized" error, and `/workbench:setup` completes. If the PowerShell tool is also on, check whether Claude picks Bash for these commands by itself (*unverified*).
+- [ ] Without Git for Windows (PowerShell tool only): `/workbench:doctor` cannot run `workbench-doctor`. Record the exact error so the README can quote it (*unverified*).
+- [ ] Status line: after `/workbench:setup` step `statusline`, the `statusLine` command `~/.claude/workbench/statusline.sh` prints the fallback line (needs Git Bash; set `CLAUDE_CODE_GIT_BASH_PATH` if Claude Code does not find it). `hq-root` holds a Windows path (`C:\...`) written by `write-root.mjs`: record whether `~` expands in the command and whether the shim's `[ -f "$root/scripts/statusline.mjs" ]` test accepts that path, or the line stays empty (*unverified*).
+- [ ] `/workbench-memory:handoff` writes a note through `workbench-handoff`, and the next `startup` session injects it; the `<slug>` folder name is valid on Windows (`projectSlug` replaces `\`, `/` and `:`, so `C:\repo` becomes `C--repo`), and the reader finds the note the writer wrote (*unverified*).
+
 ## Languages and misc
 
 - [ ] `/workbench:setup` in a Python or TypeScript repo (5+ source files): the `lsp` plan suggests `claude plugin install <x>-lsp@claude-plugins-official`; run it and check `/plugin` shows the LSP plugin enabled. In a Dart repo nothing is suggested.
 - [ ] `/workbench:setup` `memory-scaffold --areas a,b` in a real repo creates `.claude/memory/<area>/MEMORY.md` and `.claude/rules/memory-<area>.md`; a rerun skips existing files; `/workbench:undo` removes them (empty folders remain).
-- [ ] Desktop WSL/SSH sessions and native Windows: plugins do not load; the README says so.
+- [ ] Desktop WSL session, and a Desktop SSH session with the plugins installed only on your computer: plugins do not load, as the README says.
 - [ ] Update path: bump a version in a throwaway marketplace copy, run `/plugin marketplace update workbench`, confirm hooks use the new `${CLAUDE_PLUGIN_ROOT}` and `hq-root` is rewritten at the next session start.
 
 ## Before publishing
